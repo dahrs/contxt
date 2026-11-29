@@ -1,5 +1,5 @@
 [Unit]
-Description=contxt no-signup SSH tunnel (localhost.run)
+Description=contxt no-signup Cloudflare quick tunnel
 After=network.target contxt.service
 Requires=contxt.service
 

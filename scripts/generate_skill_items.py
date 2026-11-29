@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.curriculum.language_comparison import fetch_comparison, summarize_for_teaching
 from app.db.connection import init_db
@@ -12,12 +12,14 @@ from app.db.milestones import list_milestones
 from app.db.models import SkillItemType
 from app.db.skills import create_skill_item
 from app.llm import get_llm_client
+from app.llm.claude_cli_client import ClaudeCliError
 from app.logging import get_logger
 
 log = get_logger(__name__)
 
 _GENERATION_TIMEOUT_SECONDS = 300
 _ITEMS_PER_MILESTONE_HINT = "8-15"
+_MAX_ATTEMPTS_PER_MILESTONE = 3
 
 
 class _GeneratedItem(BaseModel):
@@ -79,6 +81,36 @@ def _build_prompt(
     return system_prompt, "Generate the items now."
 
 
+def _generate_batch(system_prompt: str, user_prompt: str, milestone_id: int) -> _GeneratedBatch | None:
+    """Up to `_MAX_ATTEMPTS_PER_MILESTONE` independent `judge()` calls - a single transient
+    failure (the `claude` CLI exiting non-zero or timing out, a malformed/truncated response, or
+    items whose `prerequisite_keys` reference a key not yet seen) is a known, expected failure
+    mode for a one-off long-form generation call, not a sign the whole native_lang->target_lang
+    run should abort. Returns None, logged, once every attempt fails - the caller skips this
+    milestone and reports it so it can be regenerated separately rather than losing every
+    milestone already created in this run."""
+    for attempt in range(1, _MAX_ATTEMPTS_PER_MILESTONE + 1):
+        try:
+            raw = get_llm_client().judge(system_prompt, user_prompt, timeout_seconds=_GENERATION_TIMEOUT_SECONDS)
+            batch = _GeneratedBatch.model_validate(json.loads(raw))
+            seen_keys: set[str] = set()
+            for generated in batch.items:
+                missing = [key for key in generated.prerequisite_keys if key not in seen_keys]
+                if missing:
+                    raise ValueError(f"item {generated.key!r} references prerequisite(s) {missing} not yet seen")
+                seen_keys.add(generated.key)
+            return batch
+        except (ClaudeCliError, json.JSONDecodeError, ValidationError, ValueError) as exc:
+            log.warning(
+                "milestone %d: unusable generation response on attempt %d/%d: %s",
+                milestone_id,
+                attempt,
+                _MAX_ATTEMPTS_PER_MILESTONE,
+                exc,
+            )
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Generate skill_items for one native->target language pair, milestone by milestone."
@@ -100,6 +132,7 @@ def main() -> int:
             list_milestones(), key=lambda m: m.id
         )  # id order == dependency order (see generate_milestones.py)
         total_created = 0
+        failed_milestones: list[int] = []
         for milestone in milestones:
             print(f"Milestone [{milestone.id}] {milestone.name}:")
             system_prompt, user_prompt = _build_prompt(
@@ -110,17 +143,14 @@ def main() -> int:
                 milestone.cefr_level,
                 comparison_summary,
             )
-            raw = get_llm_client().judge(system_prompt, user_prompt, timeout_seconds=_GENERATION_TIMEOUT_SECONDS)
-            batch = _GeneratedBatch.model_validate(json.loads(raw))
+            batch = _generate_batch(system_prompt, user_prompt, milestone.id)
+            if batch is None:
+                print(f"    SKIPPED - no usable response after {_MAX_ATTEMPTS_PER_MILESTONE} attempts, see logs")
+                failed_milestones.append(milestone.id)
+                continue
 
             key_to_id: dict[str, int] = {}
             for generated in batch.items:
-                missing = [key for key in generated.prerequisite_keys if key not in key_to_id]
-                if missing:
-                    raise ValueError(
-                        f"item {generated.key!r} in milestone {milestone.id} references "
-                        f"prerequisite(s) {missing} not yet seen"
-                    )
                 item = create_skill_item(
                     item_type=generated.type,
                     native_lang=args.native_lang,
@@ -136,6 +166,15 @@ def main() -> int:
         log.exception("failed to generate skill items for %r -> %r", args.native_lang, args.target_lang)
         print(
             f"Failed to generate skill items for {args.native_lang!r} -> {args.target_lang!r} - see logs/contxt.log",
+            file=sys.stderr,
+        )
+        return 1
+
+    if failed_milestones:
+        print(
+            f"Created {total_created} skill items across {len(milestones) - len(failed_milestones)} of "
+            f"{len(milestones)} milestones for {args.native_lang!r} -> {args.target_lang!r} - milestones "
+            f"{failed_milestones} need a separate rerun, see logs/contxt.log.",
             file=sys.stderr,
         )
         return 1

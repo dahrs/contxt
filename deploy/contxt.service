@@ -6,7 +6,7 @@ After=network.target
 Type=simple
 User=dahrs
 WorkingDirectory=/home/dahrs/contxt
-ExecStart=/home/dahrs/.local/bin/uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+ExecStart=/home/dahrs/.local/bin/uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
 Restart=on-failure
 RestartSec=5
 

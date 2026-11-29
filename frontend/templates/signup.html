@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}contxt - sign up{% endblock %}
+{% block content %}
+<div class="auth-card">
+  <h1>contxt</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/signup">
+    <label>Username<input type="text" name="username" required autofocus></label>
+    <label>Password<input type="password" name="password" required></label>
+    <label>Display name<input type="text" name="display_name" required></label>
+    <label>Languages
+      <select name="language_pair" required>
+        {% for value, pair in language_pairs.items() %}
+        <option value="{{ value }}">{{ pair[2] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Email (optional, for message notifications)<input type="email" name="email"></label>
+    <label>Invite code<input type="text" name="invite_code" required></label>
+    <button type="submit">Sign up</button>
+  </form>
+  <a class="link-button" href="/login">Already have an account? Log in</a>
+</div>
+{% endblock %}

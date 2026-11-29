@@ -60,7 +60,7 @@ body {
 
 form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
 
-input, button {
+input, select, button {
   font-size: 1rem;
   padding: 10px 12px;
   border-radius: 8px;

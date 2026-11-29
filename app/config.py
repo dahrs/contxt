@@ -27,10 +27,15 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from_address: str = ""
     lingdiff_api_url: str = ""
+    invite_code_hashes: str = ""
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "contxt.sqlite3"
+
+    @property
+    def invite_code_hash_list(self) -> list[str]:
+        return [h for h in self.invite_code_hashes.split(",") if h]
 
 
 settings = Settings()
