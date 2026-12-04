@@ -1,42 +1,110 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import BaseModel, ValidationError
 
 from app.config import settings
 from app.db.connection import init_db
+from app.llm.client import Effort, ResponseT
 from app.main import app
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _test_log_dir(tmp_path_factory: pytest.TempPathFactory) -> None:
+    settings.log_dir = tmp_path_factory.mktemp("logs")
 
 
 @pytest.fixture(autouse=True)
 def tmp_sqlite_db(tmp_path: Path) -> None:
-    """Every test gets its own fresh, empty sqlite file - real DB I/O (not mocked), since that's
-    the only meaningful way to verify a repository function's SQL/mapping is actually correct."""
+    """Every test gets its own fresh sqlite file - real DB I/O, not mocks."""
     settings.data_dir = tmp_path
     init_db()
 
 
+class _ImmediateThread:
+    """Stands in for threading.Thread: runs the target on .start(), so background jobs are deterministic."""
+
+    def __init__(self, target: Callable[[], None], name: str | None = None, daemon: bool | None = None) -> None:
+        self._target = target
+
+    def start(self) -> None:
+        self._target()
+
+
+@pytest.fixture(autouse=True)
+def synchronous_background_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(threading, "Thread", _ImmediateThread)
+
+
+class _NoLLMClient:
+    """Default for every test: a code path that reaches a real model call without use_fake_llm fails
+    loudly instead of shelling out to the real `claude` CLI."""
+
+    def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
+        raise AssertionError("unexpected LLM generate() call - use the use_fake_llm fixture")
+
+    def judge(self, *args: object, **kwargs: object) -> Any:
+        raise AssertionError("unexpected LLM judge() call - use the use_fake_llm fixture")
+
+
+@pytest.fixture(autouse=True)
+def _forbid_real_llm(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.llm as llm_module
+
+    monkeypatch.setattr(llm_module, "_client", _NoLLMClient())
+
+
+JudgeResponse = BaseModel | Callable[[str, str], BaseModel] | Exception
+
+
 class FakeLLMClient:
-    """Stands in for ClaudeCliClient in tests - no subprocess, no network, no cost. Tests
-    configure `.generate_response`/`.judge_response` and can inspect `.generate_calls`/
-    `.judge_calls` to assert what the function under test actually sent."""
+    """Stands in for ClaudeCliClient. `generate_response` is returned by generate() (or raised, if an
+    exception). judge() answers from `judge_responses`, keyed by response model; a model with no entry
+    gets its all-defaults instance (e.g. "no outcomes", "no problems"), and a test that needs anything
+    else must configure it - so a test never passes by accident on a response meant for another call."""
 
     def __init__(self) -> None:
-        self.generate_response: tuple[str, str] = ("a reply", "session-1")
-        self.judge_response: str = '{"outcomes": []}'
+        self.generate_response: tuple[str, str] | Exception = ("a reply", "session-1")
+        self.judge_responses: dict[type[BaseModel], JudgeResponse] = {}
         self.generate_calls: list[tuple[str, str | None, str]] = []
-        self.judge_calls: list[tuple[str, str, int | None]] = []
+        self.judge_calls: list[tuple[str, str, type[BaseModel]]] = []
 
     def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
         self.generate_calls.append((system_prompt, session_id, user_message))
+        if isinstance(self.generate_response, Exception):
+            raise self.generate_response
         return self.generate_response
 
-    def judge(self, system_prompt: str, user_message: str, timeout_seconds: int | None = None) -> str:
-        self.judge_calls.append((system_prompt, user_message, timeout_seconds))
-        return self.judge_response
+    def judge(
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ResponseT],
+        *,
+        timeout_seconds: int | None = None,
+        effort: Effort = "low",
+    ) -> ResponseT:
+        self.judge_calls.append((system_prompt, user_message, response_model))
+        configured = self.judge_responses.get(response_model)
+        if isinstance(configured, Exception):
+            raise configured
+        if callable(configured) and not isinstance(configured, BaseModel):
+            return cast(ResponseT, configured(system_prompt, user_message))
+        if configured is not None:
+            return cast(ResponseT, configured)
+        try:
+            return response_model.model_validate({})
+        except ValidationError as exc:
+            raise AssertionError(f"test must configure judge_responses[{response_model.__name__}]") from exc
+
+    def judge_calls_for(self, response_model: type[BaseModel]) -> list[tuple[str, str]]:
+        return [(system, user) for system, user, model in self.judge_calls if model is response_model]
 
 
 @pytest.fixture
@@ -46,8 +114,7 @@ def fake_llm() -> FakeLLMClient:
 
 @pytest.fixture
 def use_fake_llm(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLMClient) -> FakeLLMClient:
-    """For acceptance tests driving real routes: swaps the app-wide LLM singleton so routes that
-    call get_llm_client() transparently get the fake, without touching route code."""
+    """Swaps the app-wide LLM client, so every get_llm_client() caller gets the fake."""
     import app.llm as llm_module
 
     monkeypatch.setattr(llm_module, "_client", fake_llm)
@@ -56,6 +123,14 @@ def use_fake_llm(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLMClient) -> Fa
 
 @pytest.fixture
 def client() -> Iterator[TestClient]:
-    """Drives the real FastAPI app (real routes, real DB via tmp_sqlite_db) for acceptance tests."""
     with TestClient(app) as test_client:
         yield test_client
+
+
+def login(client: TestClient, username: str = "alice", password: str = "testpass") -> None:
+    response = client.post("/login", data={"username": username, "password": password}, follow_redirects=False)
+    assert response.status_code == 303, response.text
+
+
+def as_any(value: object) -> Any:
+    return value

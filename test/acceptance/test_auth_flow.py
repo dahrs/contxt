@@ -108,3 +108,19 @@ def test__signup_rejects_unknown_language_pair(client: TestClient, valid_invite_
 
     assert response.status_code == 400
     assert get_user_by_username("bob") is None
+
+
+def test__signup_can_mark_a_complete_beginner(client: TestClient, valid_invite_code: None) -> None:
+    client.post("/signup", data={**_signup_form(), "absolute_beginner": "true"}, follow_redirects=False)
+
+    user = get_user_by_username("bob")
+    assert user is not None and user.is_absolute_beginner is True
+
+
+def test__signup_error_keeps_what_was_typed_except_secrets(client: TestClient, valid_invite_code: None) -> None:
+    response = client.post(
+        "/signup", data=_signup_form(invite_code="wrong-code", display_name="Alice W."), follow_redirects=False
+    )
+
+    assert 'value="Alice W."' in response.text
+    assert "wrong-code" not in response.text

@@ -1,120 +1,135 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
 from app.config import settings
+from app.curriculum.availability import ensure_milestone_items
 from app.curriculum.selection import compute_unlocked_milestones, select_frontier_items, select_topic
-from app.db.conversations import get_recent_topics
+from app.db.conversations import get_recent_target_item_ids, get_recent_topics
 from app.db.engagement import get_unsurfaced_engagement_topics, mark_engagement_topics_surfaced
-from app.db.memory import get_chronic_issue_states, get_due_items, get_introduced_item_ids, get_mastered_states
-from app.db.milestones import get_introduced_counts_by_milestone, get_milestone_item_counts, list_milestones
-from app.db.models import EngagementTopic, Milestone, SkillItem, User
+from app.db.memory import get_chronic_issue_states, get_due_items, get_introduced_item_ids
+from app.db.milestones import list_milestones
+from app.db.models import Milestone, SkillItem, User
 from app.db.skills import list_skill_items
 from app.db.users import get_interests
 
+_DEFAULT_LEVEL = "A1"
+# Due reviews targeted by this many of the learner's latest conversations go to the back of the queue,
+# so items they keep not using can't take every review slot while the rest of the backlog waits.
+_ROTATION_CONVERSATIONS = 2
 
-class LearnerProfileSummary(BaseModel):
-    known_item_count: int
-    known_milestones: dict[str, int]
+
+class LearnerState(BaseModel):
+    """Where the learner stands right now, derived from stored progress."""
+
+    level: str
     chronic_issue_items: list[SkillItem]
+    curriculum_complete: bool
 
 
-class SessionPlan(BaseModel):
-    user: User
+class SessionBrief(BaseModel):
+    """What a new conversation is about - fixed when it opens."""
+
     topic: str
-    due_items: list[SkillItem]
-    new_items: list[SkillItem]
-    current_milestone: Milestone | None
-    learner_profile: LearnerProfileSummary
-    engagement_topics: list[EngagementTopic]
+    target_item_ids: list[int]
+    engagement_topic_ids: list[int]
 
 
-def _build_learner_profile(
-    all_items_by_id: dict[int, SkillItem], milestones_by_id: dict[int, Milestone], user_id: int, now_iso: str
-) -> LearnerProfileSummary:
-    mastered_states = get_mastered_states(user_id, now_iso)
-    known_milestones: dict[str, int] = {}
-    for state in mastered_states:
-        item = all_items_by_id.get(state.item_id)
-        if item is None:
-            continue
-        milestone = milestones_by_id.get(item.milestone_id)
-        name = milestone.name if milestone is not None else "uncategorized"
-        known_milestones[name] = known_milestones.get(name, 0) + 1
+@dataclass(frozen=True)
+class _Progress:
+    items: list[SkillItem]
+    milestones: list[Milestone]
+    introduced_ids: set[int]
+    total_counts: dict[int, int]
+    introduced_counts: dict[int, int]
+    unlocked_ids: set[int]
 
-    # get_chronic_issue_states already orders by lapses DESC - take the worst few, not all of
-    # them ever accumulated, so this doesn't grow without bound as a long-term user racks up
-    # chronic items across months of use.
-    chronic_states = get_chronic_issue_states(user_id)[: settings.max_chronic_items_shown]
-    chronic_items = [all_items_by_id[state.item_id] for state in chronic_states if state.item_id in all_items_by_id]
-
-    return LearnerProfileSummary(
-        known_item_count=len(mastered_states),
-        known_milestones=known_milestones,
-        chronic_issue_items=chronic_items,
-    )
+    def in_progress(self, milestone: Milestone) -> bool:
+        """Unlocked and not fully introduced - including a milestone whose content isn't generated yet."""
+        total = self.total_counts.get(milestone.id)
+        return milestone.id in self.unlocked_ids and (
+            total is None or self.introduced_counts.get(milestone.id, 0) < total
+        )
 
 
-def _current_milestone(
-    milestones: list[Milestone], unlocked_ids: set[int], introduced_counts: dict[int, int], total_counts: dict[int, int]
-) -> Milestone | None:
-    """Among unlocked milestones, whichever has the lowest introduced-ratio that's still below
-    1.0 - the one actively "in progress" right now. None if everything unlocked is already
-    fully introduced (nothing left to be "working on" yet, beyond ongoing review)."""
-    in_progress = [
-        m for m in milestones if m.id in unlocked_ids and introduced_counts.get(m.id, 0) < total_counts.get(m.id, 0)
-    ]
-    if not in_progress:
-        return None
-    return min(in_progress, key=lambda m: introduced_counts.get(m.id, 0) / total_counts.get(m.id, 1))
-
-
-def build_session_plan(user: User) -> SessionPlan:
-    """Decide what this session should cover: due reviews, at most a couple of new items, a
-    topic of interest, and a summary of what the learner already knows / struggles with -
-    all of it structure for the conversation layer to build on, not the conversation itself."""
-    now_iso = datetime.now(UTC).isoformat()
-    all_items = list_skill_items(user.native_lang, user.target_lang)
-    all_items_by_id = {item.id: item for item in all_items}
+def _progress(user: User) -> _Progress:
+    items = list_skill_items(user.native_lang, user.target_lang)
     milestones = list_milestones()
-    milestones_by_id = {m.id: m for m in milestones}
-
     introduced_ids = get_introduced_item_ids(user.id)
-    # get_due_items orders by due_at ASC (most overdue first) - cap it, both because a long gap
-    # between sessions could otherwise pile up dozens of due items in one prompt, and because
-    # reviewing dozens of things in one natural conversation isn't realistic anyway.
-    due_states = get_due_items(user.id, now_iso)[: settings.max_due_items_per_session]
-    due_items = [all_items_by_id[state.item_id] for state in due_states if state.item_id in all_items_by_id]
-
-    total_counts = get_milestone_item_counts(user.native_lang, user.target_lang)
-    introduced_counts = get_introduced_counts_by_milestone(user.id, user.native_lang, user.target_lang)
+    total_counts: dict[int, int] = {}
+    introduced_counts: dict[int, int] = {}
+    for item in items:
+        total_counts[item.milestone_id] = total_counts.get(item.milestone_id, 0) + 1
+        if item.id in introduced_ids:
+            introduced_counts[item.milestone_id] = introduced_counts.get(item.milestone_id, 0) + 1
     unlocked_ids = compute_unlocked_milestones(
         milestones, introduced_counts, total_counts, settings.milestone_unlock_threshold
     )
-    new_items = select_frontier_items(all_items, introduced_ids, unlocked_ids, max_new=settings.new_items_per_session)
-    current_milestone = _current_milestone(milestones, unlocked_ids, introduced_counts, total_counts)
+    return _Progress(items, milestones, introduced_ids, total_counts, introduced_counts, unlocked_ids)
 
-    interests = get_interests(user.id)
-    recent_topics = get_recent_topics(user.id)
-    topic = select_topic(interests, recent_topics)
 
-    learner_profile = _build_learner_profile(all_items_by_id, milestones_by_id, user.id, now_iso)
+def assess_learner(user: User) -> LearnerState:
+    progress = _progress(user)
+    in_progress = [m for m in progress.milestones if progress.in_progress(m)]
+    if in_progress:
+        level = in_progress[0].cefr_level
+    elif progress.milestones:
+        level = progress.milestones[-1].cefr_level
+    else:
+        level = _DEFAULT_LEVEL
 
-    # Best-effort "offer once" the same way due/new items are - there's no later signal to confirm
-    # a topic actually came up in conversation, so it's marked surfaced as soon as it's handed to
-    # this plan rather than left to accumulate and get re-offered every session indefinitely.
+    items_by_id = {item.id: item for item in progress.items}
+    chronic = [items_by_id[s.item_id] for s in get_chronic_issue_states(user.id) if s.item_id in items_by_id]
+    return LearnerState(
+        level=level,
+        chronic_issue_items=chronic[: settings.max_chronic_items_shown],
+        curriculum_complete=bool(progress.milestones) and not in_progress,
+    )
+
+
+def prepare_curriculum(user: User) -> None:
+    """Starts generating content for the earliest unlocked milestone that has none yet for this pair.
+    One at a time: content arrives just ahead of the learner, never all up front."""
+    progress = _progress(user)
+    for milestone in progress.milestones:
+        if milestone.id in progress.unlocked_ids and milestone.id not in progress.total_counts:
+            ensure_milestone_items(user.native_lang, user.target_lang, milestone)
+            return
+
+
+def select_target_items(user: User, *, exclude_ids: set[int], max_due: int, max_new: int) -> list[int]:
+    """Due reviews first (oldest due first, but rotated - see _ROTATION_CONVERSATIONS), then new items
+    from the frontier. Starts generating the next milestone's content if it's needed."""
+    prepare_curriculum(user)
+    progress = _progress(user)
+    items_by_id = {item.id: item for item in progress.items}
+    recently_targeted = get_recent_target_item_ids(user.id, _ROTATION_CONVERSATIONS)
+    due_ids = [
+        state.item_id
+        for state in get_due_items(user.id, datetime.now(UTC).isoformat())
+        if state.item_id in items_by_id and state.item_id not in exclude_ids
+    ]
+    due_ids.sort(key=lambda item_id: item_id in recently_targeted)  # stable: keeps due order within each group
+    candidates = [item for item in progress.items if item.id not in exclude_ids]
+    new_items = select_frontier_items(candidates, progress.introduced_ids, progress.unlocked_ids, max_new=max_new)
+    return due_ids[:max_due] + [item.id for item in new_items]
+
+
+def plan_session(user: User) -> SessionBrief:
+    """Picks a new conversation's topic, target items and engagement topics. Engagement topics are
+    marked surfaced here ("offer once")."""
+    target_item_ids = select_target_items(
+        user,
+        exclude_ids=set(),
+        max_due=settings.max_due_items_per_session,
+        max_new=settings.new_items_per_session,
+    )
+    topic = select_topic(get_interests(user.id), get_recent_topics(user.id))
     engagement_topics = get_unsurfaced_engagement_topics(user.id, settings.max_engagement_topics_shown)
-    if engagement_topics:
-        mark_engagement_topics_surfaced([t.id for t in engagement_topics])
-
-    return SessionPlan(
-        user=user,
-        topic=topic,
-        due_items=due_items,
-        new_items=new_items,
-        current_milestone=current_milestone,
-        learner_profile=learner_profile,
-        engagement_topics=engagement_topics,
+    mark_engagement_topics_surfaced([t.id for t in engagement_topics])
+    return SessionBrief(
+        topic=topic, target_item_ids=target_item_ids, engagement_topic_ids=[t.id for t in engagement_topics]
     )

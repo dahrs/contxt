@@ -63,7 +63,11 @@ def _conversation() -> Conversation:
         topic="travel",
         claude_session_id=None,
         target_item_ids=[],
+        engagement_topic_ids=[],
         is_proactive=False,
+        reply_status="idle",
+        reply_error=None,
+        answered_through_message_id=0,
         started_at="x",
     )
 
@@ -119,7 +123,7 @@ def test__select_persona_raises_when_roster_is_empty(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: None)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(LookupError):
         select_persona(_user())
 
 

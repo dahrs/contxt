@@ -1,18 +1,31 @@
 from __future__ import annotations
 
 from app.db.conversations import (
+    add_conversation_targets,
     add_item_event,
+    add_item_exposures,
     add_message,
+    claim_reply,
+    count_user_messages,
     create_conversation,
+    fail_reply,
     get_conversation,
     get_judged_item_ids,
+    get_last_messages,
     get_messages,
     get_messages_with_persona_after,
     get_most_recent_conversation_with_persona,
     get_most_recent_persona_id,
     get_persona_engagement_token_counts,
+    get_recent_target_item_ids,
     get_recent_topics,
+    get_shown_item_ids,
+    get_unanswered_user_messages,
     list_conversations,
+    list_pending_reply_conversation_ids,
+    record_opening_message,
+    record_reply,
+    release_reply_if_caught_up,
 )
 from app.db.milestones import create_milestone
 from app.db.skills import create_skill_item
@@ -27,7 +40,7 @@ def _milestone_id() -> int:
 def test__create_conversation_roundtrip() -> None:
     user = create_user("alice", "pw", "Alice", "eng", "fra")
     persona = _make_persona()
-    item = create_skill_item("vocab", "eng", "fra", "bonjour", _milestone_id())
+    item = create_skill_item("vocab", "eng", "fra", _milestone_id(), "bonjour", "notes")
 
     conversation = create_conversation(user.id, persona.id, "travel", [item.id])
 
@@ -54,7 +67,7 @@ def test__add_message_and_get_messages_in_order() -> None:
 
 def test__get_judged_item_ids_reflects_recorded_events() -> None:
     user = create_user("alice", "pw", "Alice", "eng", "fra")
-    item = create_skill_item("vocab", "eng", "fra", "bonjour", _milestone_id())
+    item = create_skill_item("vocab", "eng", "fra", _milestone_id(), "bonjour", "notes")
     conversation = create_conversation(user.id, _make_persona().id, "travel", [item.id])
     message = add_message(conversation.id, "user", "bonjour")
 
@@ -157,3 +170,174 @@ def test__get_most_recent_conversation_with_persona_found_and_missing() -> None:
 
     assert get_most_recent_conversation_with_persona(user.id, persona_a.id) == latest
     assert get_most_recent_conversation_with_persona(user.id, persona_b.id) is None
+
+
+def _conversation() -> int:
+    user = create_user("bob", "pw", "Bob", "eng", "fra")
+    return create_conversation(user.id, _make_persona().id, "travel", []).id
+
+
+def test__create_conversation_starts_idle_with_nothing_answered() -> None:
+    conversation = get_conversation(_conversation())
+
+    assert conversation is not None
+    assert conversation.reply_status == "idle"
+    assert conversation.answered_through_message_id == 0
+    assert conversation.engagement_topic_ids == []
+
+
+def test__claim_reply_succeeds_once_until_released() -> None:
+    conversation_id = _conversation()
+
+    assert claim_reply(conversation_id) is True
+    assert claim_reply(conversation_id) is False
+    assert get_conversation(conversation_id).reply_status == "pending"  # type: ignore[union-attr]
+
+
+def test__claim_reply_is_possible_again_after_a_failure() -> None:
+    conversation_id = _conversation()
+    claim_reply(conversation_id)
+    fail_reply(conversation_id, "boom")
+
+    assert claim_reply(conversation_id) is True
+    assert get_conversation(conversation_id).reply_error is None  # type: ignore[union-attr]
+
+
+def test__release_reply_refuses_before_the_opening_message_exists() -> None:
+    conversation_id = _conversation()
+    claim_reply(conversation_id)
+
+    assert release_reply_if_caught_up(conversation_id) is False
+
+
+def test__release_reply_succeeds_once_every_user_message_is_answered() -> None:
+    conversation_id = _conversation()
+    claim_reply(conversation_id)
+    record_opening_message(conversation_id, "session-1", "hi!")
+    question = add_message(conversation_id, "user", "how are you?")
+
+    assert release_reply_if_caught_up(conversation_id) is False  # the question is still unanswered
+
+    record_reply(conversation_id, "great, you?", answered_through_message_id=question.id)
+
+    assert release_reply_if_caught_up(conversation_id) is True
+    assert get_conversation(conversation_id).reply_status == "idle"  # type: ignore[union-attr]
+
+
+def test__get_unanswered_user_messages_only_returns_messages_after_the_watermark() -> None:
+    conversation_id = _conversation()
+    record_opening_message(conversation_id, "session-1", "hi!")
+    first = add_message(conversation_id, "user", "first")
+    record_reply(conversation_id, "reply", answered_through_message_id=first.id)
+    second = add_message(conversation_id, "user", "second")
+    third = add_message(conversation_id, "user", "third")
+
+    assert [m.id for m in get_unanswered_user_messages(conversation_id)] == [second.id, third.id]
+
+
+def test__record_opening_message_sets_session_and_stores_the_message_together() -> None:
+    conversation_id = _conversation()
+
+    message = record_opening_message(conversation_id, "session-1", "hi!")
+
+    conversation = get_conversation(conversation_id)
+    assert conversation is not None
+    assert conversation.claude_session_id == "session-1"
+    assert get_messages(conversation_id) == [message]
+
+
+def test__record_opening_message_refuses_a_second_opener() -> None:
+    conversation_id = _conversation()
+    record_opening_message(conversation_id, "session-1", "hi!")
+
+    assert record_opening_message(conversation_id, "session-2", "hello again!") is None
+
+    assert get_conversation(conversation_id).claude_session_id == "session-1"  # type: ignore[union-attr]
+    assert [m.text for m in get_messages(conversation_id)] == ["hi!"]
+
+
+def test__record_reply_refuses_to_answer_the_same_messages_twice() -> None:
+    conversation_id = _conversation()
+    record_opening_message(conversation_id, "session-1", "hi!")
+    question = add_message(conversation_id, "user", "how are you?")
+    record_reply(conversation_id, "great!", answered_through_message_id=question.id)
+
+    assert record_reply(conversation_id, "great, again!", answered_through_message_id=question.id) is None
+
+    assert [m.text for m in get_messages(conversation_id)] == ["hi!", "how are you?", "great!"]
+
+
+def test__add_conversation_targets_appends_only_new_ids() -> None:
+    conversation = get_conversation(_conversation())
+    assert conversation is not None
+    add_conversation_targets(conversation.id, [1, 2])
+
+    assert add_conversation_targets(conversation.id, [2, 3]) == [1, 2, 3]
+    assert get_conversation(conversation.id).target_item_ids == [1, 2, 3]  # type: ignore[union-attr]
+
+
+def test__get_shown_item_ids_collects_exposures_from_this_conversation_only() -> None:
+    milestone = create_milestone("m", "d", "A1")
+    first_item = create_skill_item("vocab", "eng", "fra", milestone.id, "bonjour", "hello")
+    second_item = create_skill_item("vocab", "eng", "fra", milestone.id, "merci", "thanks")
+    here = _conversation()
+    elsewhere = create_conversation(1, _make_persona().id, "cooking", []).id
+    add_item_exposures(add_message(here, "assistant", "Bonjour !").id, [first_item.id])
+    add_item_exposures(add_message(elsewhere, "assistant", "Merci !").id, [second_item.id])
+
+    assert get_shown_item_ids(here) == {first_item.id}
+
+
+def test__get_recent_target_item_ids_covers_only_the_latest_conversations() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    persona_id = _make_persona().id
+    create_conversation(1, persona_id, "a", [1])
+    create_conversation(1, persona_id, "b", [2])
+    create_conversation(1, persona_id, "c", [3, 4])
+
+    assert get_recent_target_item_ids(1, 2) == {2, 3, 4}
+
+
+def test__count_user_messages_ignores_persona_messages() -> None:
+    conversation_id = _conversation()
+    add_message(conversation_id, "assistant", "hi")
+    add_message(conversation_id, "user", "hey")
+
+    assert count_user_messages(conversation_id) == 1
+
+
+def test__list_pending_reply_conversation_ids_only_lists_pending() -> None:
+    pending = _conversation()
+    idle = create_conversation(1, _make_persona().id, "cooking", []).id
+    claim_reply(pending)
+
+    assert list_pending_reply_conversation_ids() == [pending]
+    assert idle not in list_pending_reply_conversation_ids()
+
+
+def test__get_last_messages_returns_each_conversations_latest_message() -> None:
+    first = _conversation()
+    second = create_conversation(1, _make_persona().id, "cooking", []).id
+    add_message(first, "assistant", "old")
+    latest = add_message(first, "user", "new")
+
+    assert get_last_messages([first, second]) == {first: latest}
+
+
+def test__list_conversations_orders_by_latest_activity() -> None:
+    older = _conversation()
+    newer = create_conversation(1, _make_persona().id, "cooking", []).id
+    add_message(older, "user", "bumped back to the top")
+
+    assert [c.id for c in list_conversations(1)] == [older, newer]
+
+
+def test__get_most_recent_conversation_with_persona_can_exclude_one() -> None:
+    user = create_user("carol", "pw", "Carol", "eng", "fra")
+    persona = _make_persona()
+    earlier = create_conversation(user.id, persona.id, "first", [])
+    current = create_conversation(user.id, persona.id, "second", [])
+
+    found = get_most_recent_conversation_with_persona(user.id, persona.id, exclude_conversation_id=current.id)
+
+    assert found == earlier

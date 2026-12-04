@@ -50,10 +50,10 @@ def test__set_interests_replaces_previous_set() -> None:
     assert get_interests(user.id) == {"chess": 3.0}
 
 
-def test__get_interests_empty_for_new_user() -> None:
+def test__get_interests_seeded_with_defaults_for_new_user() -> None:
     user = create_user("finn", "hashed-pw", "Finn", "eng", "fra")
 
-    assert get_interests(user.id) == {}
+    assert get_interests(user.id) == {"travel": 1.0, "food": 1.0, "movies": 1.0, "music": 1.0, "daily life": 1.0}
 
 
 def test__create_user_email_defaults_to_none_and_can_be_set() -> None:

@@ -39,6 +39,17 @@ def get_unsurfaced_engagement_topics(user_id: int, limit: int) -> list[Engagemen
     return [_row_to_topic(row) for row in rows]
 
 
+def get_engagement_topics(topic_ids: list[int]) -> list[EngagementTopic]:
+    if not topic_ids:
+        return []
+    placeholders = ",".join("?" for _ in topic_ids)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM engagement_topics WHERE id IN ({placeholders}) ORDER BY created_at DESC", topic_ids
+        ).fetchall()
+    return [_row_to_topic(row) for row in rows]
+
+
 def mark_engagement_topics_surfaced(topic_ids: list[int]) -> None:
     if not topic_ids:
         return

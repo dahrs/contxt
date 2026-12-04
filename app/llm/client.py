@@ -1,23 +1,31 @@
 from __future__ import annotations
 
-from typing import Protocol
+from typing import Literal, Protocol, TypeVar
+
+from pydantic import BaseModel
+
+ResponseT = TypeVar("ResponseT", bound=BaseModel)
+Effort = Literal["low", "medium", "high"]
+
+
+class LLMError(Exception):
+    """A model call failed or returned something unusable - the one exception type callers catch."""
 
 
 class LLMClient(Protocol):
     def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
-        """Produce the next conversational reply.
-
-        `session_id` is None for the first turn of a conversation (the system prompt is used to
-        start it) and the previously-returned session id for every later turn (the system prompt
-        is then ignored - the underlying session already has it). Returns (reply_text, session_id)
-        - callers must persist the returned session_id to pass back in on the next turn.
-        """
+        """Next conversational turn, returning (reply_text, session_id). `system_prompt` only applies
+        when starting a session (session_id None); a resumed session keeps the prompt it started with."""
         ...
 
-    def judge(self, system_prompt: str, user_message: str, timeout_seconds: int | None = None) -> str:
-        """One-off, non-conversational call (e.g. classifying how a message used target items, or
-        a heavier one-off generation job). No session continuity - each call is independent.
-        `timeout_seconds` overrides the configured default for callers that know a call will run
-        long (e.g. generating several rich persona profiles) - the default stays tight so
-        per-message chat calls fail fast rather than hang."""
+    def judge(
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ResponseT],
+        *,
+        timeout_seconds: int | None = None,
+        effort: Effort = "low",
+    ) -> ResponseT:
+        """One-off structured call, validated against `response_model`. No session continuity."""
         ...

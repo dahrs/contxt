@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -13,9 +14,11 @@ class Settings(BaseSettings):
     session_secret_key: str = "dev-secret-change-me"
     claude_cli_path: str = "claude"
     claude_model: str = "sonnet"
-    claude_timeout_seconds: int = 60
+    claude_timeout_seconds: int = 120
+    claude_chat_effort: Literal["low", "medium", "high"] = "medium"
+    reply_attempts: int = 3
     new_items_per_session: int = 2
-    max_due_items_per_session: int = 5
+    max_due_items_per_session: int = 3
     max_chronic_items_shown: int = 3
     max_engagement_topics_shown: int = 2
     relationship_summary_max_words: int = 120

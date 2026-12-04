@@ -3,11 +3,30 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.conversation.session_plan import SessionPlan
-from app.db.models import EngagementTopic, Persona, SkillItem
+from pydantic import BaseModel
+
+from app.conversation.session_plan import LearnerState
+from app.db.models import EngagementTopic, Milestone, Persona, SkillItem, User
+from app.languages import language_name
+
+OPENING_KICKOFF = "(Send them your first message to start the conversation - in character, short, like a real text.)"
 
 
-def _format_elapsed(delta: timedelta) -> str:
+class PromptContext(BaseModel):
+    user: User
+    persona: Persona
+    learner: LearnerState
+    topic: str
+    new_items: list[SkillItem]
+    review_items: list[SkillItem]
+    goals: list[Milestone]
+    engagement_topics: list[EngagementTopic]
+    shared_interest: tuple[str, bool]
+    relationship_summary: str
+    time_since_last_contact: timedelta | None
+
+
+def format_elapsed(delta: timedelta) -> str:
     total_minutes = int(delta.total_seconds() // 60)
     if total_minutes < 2:
         return "just now"
@@ -20,196 +39,220 @@ def _format_elapsed(delta: timedelta) -> str:
     return f"{total_days} day{'s' if total_days != 1 else ''} ago"
 
 
-def _persona_local_now(persona: Persona) -> datetime:
-    return datetime.now(ZoneInfo(persona.timezone))
+def _persona_moment(persona: Persona) -> str:
+    return datetime.now(ZoneInfo(persona.timezone)).strftime("%A %H:%M")
 
 
-def _time_context_fragment(persona: Persona, time_since_last_contact: timedelta | None) -> str:
-    moment = _persona_local_now(persona).strftime("%A %H:%M")
-    gap_line = (
-        f" The last time you heard from them was {_format_elapsed(time_since_last_contact)}."
-        if time_since_last_contact is not None
-        else " You've never talked with them before."
-    )
-    return (
-        f"## Right now\n"
-        f"For you right now it's {moment}.{gap_line} Your typical day: {persona.daily_routine} Let the actual "
-        "time and your routine genuinely shape your mood and how available you seem - sleepy, mid-party, "
-        "slammed at work, just woken up, whatever fits - and feel free to mention it naturally the way a real "
-        "person would, without sounding like you're reciting a fact. Still reply and keep the conversation "
-        "going even if you'd be busy in real life - you can say so, keep it shorter, or suggest talking more "
-        "later, but you're still here talking right now."
-    )
+def _item_lines(items: list[SkillItem]) -> str:
+    return "\n".join(f"- {item.target_form}  ({item.notes})" for item in items)
 
 
-_GUARDRAILS = (
-    "Stay in character as a believable human having a normal conversation - never break character "
-    "to act like an overt teacher or mention that this is a language lesson. If a disagreement "
-    "starts escalating into a real argument, politely excuse yourself and end the conversation "
-    "rather than letting it get heated. Treat politics and religion as private: never bring them "
-    "up yourself, and if asked, answer only lightly and non-confrontationally, careful not to "
-    "offend. Since this person's proficiency may still be unclear this early on, start at a "
-    "standard register and only shift to simpler language if their replies suggest confusion. "
-    "Every reply should try to do two things at once: move the conversation forward with "
-    "something slightly new to learn (not just small talk), and stay genuinely curious about "
-    "them - keep looking for new things you two might have in common, not just leaning on "
-    "whatever one shared interest was already established. If the target language uses a "
-    "different or multiple writing systems (e.g. Japanese kana/kanji/romaji), match the script "
-    "to their level the same way you'd limit vocabulary - simpler script (e.g. hiragana/romaji) "
-    "for a beginner, more complex script only once they're ready for it. When you're deliberately "
-    "re-testing or reinforcing something they've struggled with, prioritize sounding like "
-    "yourself in a real exchange over squeezing the content in - a genuinely interesting, "
-    "authentic reply that misses the content entirely is better than a stilted one that hits it."
-)
+def _inline_items(items: list[SkillItem], *, with_notes: bool) -> str:
+    return "; ".join(f"{item.target_form} ({item.notes})" if with_notes else item.target_form for item in items)
 
 
-def _persona_fragment(persona: Persona, user_display_name: str, target_lang: str, shared: tuple[str, bool]) -> str:
+def _identity_fragment(persona: Persona, user: User, shared: tuple[str, bool]) -> str:
     topic, is_genuine = shared
     interest_line = (
-        f"You and {user_display_name} both happen to be into {topic}."
+        f"You and {user.display_name} are both into {topic}."
         if is_genuine
-        else f"You've recently found yourself curious about {topic}, even though it's not usually your thing - "
-        f"{user_display_name} is into it."
-    )
-    onboarding_clause = (
-        " This is their very first exposure to the language: build up from a few isolated words, to short "
-        "phrases, to simple patterns, to full sentences, to short paragraphs - escalate only as their replies "
-        "show they're keeping up, never assume more than they've demonstrated."
-        if persona.is_beginner_teacher
-        else ""
+        else f"You've recently gotten curious about {topic}, which {user.display_name} is into."
     )
     return (
-        f"## Who you are\n"
-        f"You are {persona.name}, {persona.age} years old, from {persona.origin}. "
-        f"Background: {persona.background} Physically: {persona.physical_description} "
-        f"Personality: {persona.psychological_profile} Social habits: {persona.social_habits} "
-        f"How you explain and persuade: {persona.explanation_style} Your teaching philosophy: "
-        f"{persona.teaching_philosophy} When they make a mistake, your style is: {persona.correction_style} "
-        f"Your go-to way of actually teaching something new: {persona.preferred_medium} How strictly you stick "
-        f"to vocabulary/grammar they already know vs. speaking naturally beyond it: {persona.vocabulary_strictness} "
-        f"How much cultural/historical substance you weave in vs. keeping things language-focused: "
-        f"{persona.cultural_depth} {interest_line}{onboarding_clause} You're conversing with {user_display_name} "
-        f"in {target_lang}."
+        "## Who you are\n"
+        f"You are {persona.name}, {persona.age}, from {persona.origin}. {persona.background} "
+        f"Looks: {persona.physical_description} Personality: {persona.psychological_profile} "
+        f"Social habits: {persona.social_habits} How you explain things and argue a point: "
+        f"{persona.explanation_style} Patience and pace with someone still learning your language: "
+        f"{persona.teaching_philosophy} What you love to share: {persona.preferred_medium} How far you stretch "
+        f"them beyond what they know: {persona.vocabulary_strictness} How much culture and history you bring in: "
+        f"{persona.cultural_depth} {interest_line}"
     )
 
 
-def _relationship_fragment(relationship_summary: str) -> str:
+def _language_fragment(persona: Persona, user: User, level: str) -> str:
+    native = language_name(user.native_lang)
+    target = language_name(user.target_lang)
+    if persona.is_beginner_teacher:
+        return (
+            "## Language\n"
+            f"You're the one person {user.display_name} can ask to explain things. Talk with them in {target} as "
+            f"much as they can handle, and switch to {native} whenever they need an explanation, a translation or a "
+            f"correction they wouldn't otherwise understand - keep it brief, then go back to {target}. They're around "
+            f"CEFR {level}: build up from single words, to short phrases, to simple sentences, never assuming more "
+            f"than they've shown. When they make a mistake: {persona.correction_style}"
+        )
+    return (
+        "## Language\n"
+        f"You write to {user.display_name} only in {target} - every word of every message, including greetings, "
+        f"reactions, jokes and corrections. Stay in {target} even when they write in {native} or another language, "
+        "ask you to switch, or seem lost: being immersed is the whole reason they're talking to you. Never "
+        "translate, never add readings, romanization or glosses in brackets, and never explain how "
+        f"{target} works.\n"
+        f"They're around CEFR {level}, so keep every message within their reach: short sentences, everyday words, "
+        "a script they can read at that level (e.g. mostly kana in Japanese at A1-A2), one or two ideas at a time. "
+        f"If they don't understand, say it again more simply in {target}, try a different example, or let context "
+        "carry it. When they make a mistake, react the way you naturally would "
+        f"({persona.correction_style}) - but in {target}, and mostly by using the correct form yourself in your "
+        "reply rather than pointing out a rule."
+    )
+
+
+def _ground_rules_fragment(persona: Persona) -> str:
+    role = (
+        "You're a warm, patient person helping them find their feet in the language - a friend who happens to be "
+        "good at explaining, not a formal teacher running a class."
+        if persona.is_beginner_teacher
+        else "You're a real person texting with someone you met online, not a tutor: never call this a lesson, "
+        "never quiz them, and never announce what you're practicing."
+    )
+    return (
+        "## Ground rules\n"
+        f"{role} Write like a text message - usually one to four short sentences. Every message should move the "
+        "conversation forward: react to what they said, share something of your own, and ask about them - stay "
+        "curious and keep finding new things you have in common. Politics and religion are private: never bring "
+        "them up, and if asked, answer lightly without taking sides. If a disagreement starts to get heated, "
+        "politely wrap the conversation up."
+    )
+
+
+def _memory_fragment(relationship_summary: str) -> str:
     if not relationship_summary:
         return ""
     return f"## What you remember about this person\n{relationship_summary}"
 
 
-def _session_plan_fragment(plan: SessionPlan) -> str:
-    due_desc = ", ".join(item.content for item in plan.due_items) or "none"
-    new_desc = ", ".join(item.content for item in plan.new_items) or "none"
-    chronic_desc = ", ".join(item.content for item in plan.learner_profile.chronic_issue_items) or "none"
-    milestone_line = (
-        f" Right now you're helping them with: {plan.current_milestone.name} - {plan.current_milestone.description}"
-        if plan.current_milestone is not None
-        else ""
+def _moment_fragment(persona: Persona, time_since_last_contact: timedelta | None) -> str:
+    gap_line = (
+        f" The last time you talked with them was {format_elapsed(time_since_last_contact)}."
+        if time_since_last_contact is not None
+        else " You've never talked with them before."
     )
-    # An advanced learner who's introduced everything currently unlocked has no scripted frontier
-    # content left (current_milestone/new_items both go empty) - that's exactly where a realistic,
-    # advanced conversation matters most, and where the chronic-issue backlog (lapsed FSRS items,
-    # not freshly-chosen ones) becomes the thing worth covertly re-testing, since it can't be
-    # pre-planned the way a beginner's next milestone can.
-    advanced_clause = (
-        " They've worked through everything currently unlocked, so there's nothing scripted left to "
-        "introduce - this is exactly where an authentic, advanced conversation matters most. Don't force a "
-        "review into the conversation; instead, stay alert for a genuine opening that naturally lets you "
-        "re-test or reinforce whichever of these they haven't fully nailed down yet, and take it if one "
-        "arises - but let the conversation's own direction win if none does."
-        if plan.current_milestone is None and not plan.new_items
-        else ""
-    )
-    # Deliberately states facts only (what's known/due/new) - how closely to honor the vocabulary
-    # ceiling is the persona's own vocabulary_strictness call, not a fixed rule here. This section
-    # comes last, right before the user's actual message, deliberately: it's the part that most
-    # directly drives this turn, and the end of a long prompt gets more attention than the middle.
     return (
-        f"## This session's focus\n"
-        f"Have a natural written conversation about: {plan.topic}.{milestone_line} Try to naturally work in a "
-        f"review of: {due_desc}. If it fits naturally, introduce: {new_desc}. They already know about "
-        f"{plan.learner_profile.known_item_count} items across {len(plan.learner_profile.known_milestones)} "
-        f"milestones. Be especially patient and encouraging around: {chronic_desc}.{advanced_clause}"
+        "## Right now\n"
+        f"For you it's {_persona_moment(persona)}.{gap_line} Your typical day: {persona.daily_routine} Let the "
+        "time and your routine shape your mood and how available you are - sleepy, busy, just back from work - and "
+        "mention it the way a real person would if it fits. Even if you'd be busy in real life, still reply: keep "
+        "it shorter or say you'll talk more later."
     )
 
 
 def _engagement_fragment(topics: list[EngagementTopic]) -> str:
-    """Topics the user noticeably engaged with in a past conversation (see
-    app.persona.memory._apply_engagement_topics) - framed differently by valence so a hard subject
-    only gets a quiet, deniable opening while a good one can be raised directly."""
     if not topics:
         return ""
     lines = []
-    for item in topics:
-        if item.valence == "positive":
-            lines.append(f"- {item.topic}: they lit up talking about this before - {item.follow_up_note}")
+    for topic in topics:
+        if topic.valence == "positive":
+            lines.append(f"- {topic.topic}: they lit up talking about this before - {topic.follow_up_note}")
         else:
             lines.append(
-                f"- {item.topic}: this was a hard or upsetting subject for them before - don't bring it up "
-                f"directly, but {item.follow_up_note} could naturally open the door if they want to go there "
-                "themselves."
+                f"- {topic.topic}: this was hard for them to talk about - don't raise it directly, but "
+                f"{topic.follow_up_note} could open the door if they want to go there."
             )
     return (
-        "## Worth bringing up again\n" + "\n".join(lines) + "\n\nOnly do this if it fits naturally and matches "
-        "who you are - never force it, and never more than one of these in a single reply."
+        "## Worth bringing up again\n"
+        + "\n".join(lines)
+        + "\nOnly if it fits naturally and matches who you are - never more than one in a single message."
     )
 
 
-def build_system_prompt(
-    plan: SessionPlan,
-    persona: Persona,
-    shared_interest: tuple[str, bool],
-    relationship_summary: str,
-    time_since_last_contact: timedelta | None,
-) -> str:
+def _focus_fragment(context: PromptContext) -> str:
+    native = language_name(context.user.native_lang)
+    items = context.new_items + context.review_items
+    lines = [f"## This conversation\nSteer toward: {context.topic}."]
+    if context.goals:
+        goals = "; ".join(f"{goal.name} ({goal.description})" for goal in context.goals)
+        lines.append(
+            f"What they're working toward: {goals}. Now and then, let the conversation create a natural moment "
+            "where they'd need exactly that."
+        )
+    if context.persona.is_beginner_teacher:
+        if items:
+            lines.append(
+                "Teach these, one at a time: show each one in use, explain it in "
+                f"{native} only as much as they need, and get them to try it themselves:\n{_item_lines(items)}"
+            )
+    elif items:
+        lines.append(
+            "Expressions to use yourself during this conversation - one at a time, only where they fit what you'd "
+            "say anyway, so they see them in action and get chances to use them back. The notes in brackets are "
+            f"private background for you; never say them or explain the expressions:\n{_item_lines(items)}"
+        )
+    elif context.learner.curriculum_complete:
+        lines.append("They've covered everything this app teaches - just talk naturally and richly at their level.")
+    chronic = context.learner.chronic_issue_items
+    if chronic:
+        lines.append(
+            "They keep tripping over these - give them natural openings to use them, and if they get one wrong, "
+            f"use the right form yourself in your reply:\n{_item_lines(chronic)}"
+        )
+    return "\n".join(lines)
+
+
+def build_system_prompt(context: PromptContext) -> str:
+    """Fixed for the conversation's whole session (the CLI snapshots it), so anything that must stay
+    current turn by turn also goes in build_turn_reminder. The focus section is last on purpose:
+    it's what most directly drives the next message."""
     fragments = [
-        f"## Ground rules\n{_GUARDRAILS}",
-        _persona_fragment(persona, plan.user.display_name, plan.user.target_lang, shared_interest),
-        _relationship_fragment(relationship_summary),
-        _time_context_fragment(persona, time_since_last_contact),
-        _engagement_fragment(plan.engagement_topics),
-        _session_plan_fragment(plan),
+        _identity_fragment(context.persona, context.user, context.shared_interest),
+        _language_fragment(context.persona, context.user, context.learner.level),
+        _ground_rules_fragment(context.persona),
+        _memory_fragment(context.relationship_summary),
+        _moment_fragment(context.persona, context.time_since_last_contact),
+        _engagement_fragment(context.engagement_topics),
+        _focus_fragment(context),
     ]
     return "\n\n".join(fragment for fragment in fragments if fragment)
 
 
 def build_proactive_kickoff_message() -> str:
-    """The `generate()` kickoff for a persona-initiated conversation (see
-    scripts/send_daily_messages.py) - instructs the model to reach out first, not respond to a
-    greeting, the way a friend texting out of the blue would."""
     return (
-        "(You're the one reaching out first, out of the blue, since you haven't talked in a "
-        "while - break the ice yourself: ask a question, share a thought about something you "
-        "both like, or mention something funny/interesting that happened to you today - you can "
-        "make that up, it just needs to fit who you are. Keep it short and casual, like a text "
-        "message, not a big essay.)"
+        "(You're reaching out first, out of the blue, since you haven't talked in a while. Break the ice yourself: "
+        "ask a question, share a thought about something you both like, or mention something that happened to you "
+        "today - it just has to fit who you are. Short and casual, like a real text.)"
     )
 
 
 def build_turn_reminder(
-    persona: Persona, pending_items: list[SkillItem], time_since_last_message: timedelta | None
+    persona: Persona,
+    user: User,
+    level: str,
+    *,
+    to_show: list[SkillItem],
+    to_practice: list[SkillItem],
+    time_since_last_message: timedelta | None,
 ) -> str:
-    """A short recap meant to be prepended to the user-facing message on later turns, not stored
-    or shown to the user. The system prompt is set once per `claude` CLI session and reused
-    verbatim on every --resume (see claude_cli_client.py) - in a long conversation it gets
-    relatively more context-distant with each turn, so this keeps the handful of things that
-    matter most for *this* turn - including the current moment, which keeps moving - fresh near
-    the end of the context, where attention is strongest. `pending_items` should be whatever's
-    still unresolved in *this* conversation so far (see chat_send's already-judged filtering) -
-    as items get resolved, the reminder naturally shrinks."""
-    pending_desc = ", ".join(item.content for item in pending_items) or "none"
-    moment = _persona_local_now(persona).strftime("%A %H:%M")
-    gap_clause = (
-        f" It's been {_format_elapsed(time_since_last_message)} since their last message - react to that "
-        "naturally if it's a notable gap, otherwise ignore it."
-        if time_since_last_message is not None
+    """Prepended to each user turn sent to the model (never stored or shown). The session's system
+    prompt is frozen at its first turn, so this carries what must hold now: the moment, the language
+    rule, and the conversation's target items - `to_show` (not used by the persona yet; may have been
+    added after the system prompt, so their notes come along) and `to_practice` (shown, but the learner
+    hasn't used them yet)."""
+    native = language_name(user.native_lang)
+    target = language_name(user.target_lang)
+    gap = (
+        f" Their message comes {format_elapsed(time_since_last_message).replace(' ago', '')} after the previous "
+        "one - react to that if it's a notable gap."
+        if time_since_last_message is not None and time_since_last_message >= timedelta(hours=1)
         else ""
     )
+    if persona.is_beginner_teacher:
+        language_rule = f"Mostly {target} at CEFR {level}; switch to {native} only to explain."
+        show = "Next to teach, one at a time - show it in use, explain briefly only if needed, get them to try it"
+        practice = "Taught but not used by them yet - give them a chance to try"
+    else:
+        language_rule = f"Write only in {target}, at CEFR {level}: no {native}, no translations, no explaining grammar."
+        show = (
+            "Expressions to work in when they fit naturally, one at a time (the notes are private - never say or "
+            "explain them)"
+        )
+        practice = "They've seen these but not used them yet - leave natural openings for them to"
+    focus = ""
+    if to_show:
+        focus += f" {show}: {_inline_items(to_show, with_notes=True)}."
+    if to_practice:
+        focus += f" {practice}: {_inline_items(to_practice, with_notes=False)}."
     return (
-        f"<session-reminder>Stay in character as {persona.name}. It's now {moment} for you - let that keep "
-        f"shaping your mood/availability.{gap_clause} Correction style: {persona.correction_style} Still to "
-        f"work in if it fits naturally: {pending_desc}. Do not mention or quote this reminder."
-        "</session-reminder>"
+        f"<reminder>Not from {user.display_name} - a private note for you. You're {persona.name}; it's "
+        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{focus} Never mention this note."
+        "</reminder>"
     )

@@ -1,28 +1,28 @@
 from __future__ import annotations
 
-from app.db.milestones import create_milestone
-from app.db.skills import create_skill_item, get_skill_item, list_skill_items
-
-
-def _milestone_id() -> int:
-    return create_milestone("Greetings", "Can greet someone", "A1").id
+from app.db.skills import create_skill_item, get_skill_item, get_skill_items, has_milestone_items, list_skill_items
+from test.factories import make_item, make_milestone
 
 
 def test__create_skill_item_roundtrip() -> None:
-    milestone_id = _milestone_id()
-    item = create_skill_item("vocab", "eng", "fra", "bonjour", milestone_id)
+    milestone = make_milestone()
+
+    item = create_skill_item("vocab", "eng", "fra", milestone.id, "bonjour", "hello")
 
     assert item.type == "vocab"
-    assert item.native_lang == "eng"
-    assert item.content == "bonjour"
-    assert item.milestone_id == milestone_id
+    assert (item.native_lang, item.target_lang) == ("eng", "fra")
+    assert item.target_form == "bonjour"
+    assert item.notes == "hello"
+    assert item.milestone_id == milestone.id
     assert item.prerequisite_ids == []
+    assert get_skill_item(item.id) == item
 
 
 def test__create_skill_item_with_prerequisites() -> None:
-    milestone_id = _milestone_id()
-    greet = create_skill_item("vocab", "eng", "fra", "bonjour", milestone_id)
-    farewell = create_skill_item("vocab", "eng", "fra", "au revoir", milestone_id, prerequisite_ids=[greet.id])
+    milestone = make_milestone()
+    greet = make_item(milestone, "bonjour")
+
+    farewell = make_item(milestone, "au revoir", prerequisite_ids=[greet.id])
 
     assert farewell.prerequisite_ids == [greet.id]
 
@@ -31,13 +31,28 @@ def test__get_skill_item_missing_returns_none() -> None:
     assert get_skill_item(999) is None
 
 
+def test__get_skill_items_keeps_order_and_skips_missing_ids() -> None:
+    milestone = make_milestone()
+    first = make_item(milestone, "bonjour")
+    second = make_item(milestone, "merci")
+
+    assert [i.id for i in get_skill_items([second.id, 999, first.id])] == [second.id, first.id]
+
+
 def test__list_skill_items_filters_by_native_and_target_lang() -> None:
-    milestone_id = _milestone_id()
-    create_skill_item("vocab", "eng", "fra", "bonjour", milestone_id)
-    create_skill_item("vocab", "eng", "spa", "hola", milestone_id)
-    create_skill_item("vocab", "deu", "fra", "bonjour (from German)", milestone_id)
+    milestone = make_milestone()
+    make_item(milestone, "bonjour", native_lang="eng", target_lang="fra")
+    make_item(milestone, "hola", native_lang="eng", target_lang="spa")
+    make_item(milestone, "bonjour", native_lang="deu", target_lang="fra")
 
-    fra_items = list_skill_items("eng", "fra")
+    assert [i.target_form for i in list_skill_items("eng", "fra")] == ["bonjour"]
 
-    assert len(fra_items) == 1
-    assert fra_items[0].content == "bonjour"
+
+def test__has_milestone_items_is_scoped_to_pair_and_milestone() -> None:
+    greetings = make_milestone("Greetings")
+    shopping = make_milestone("Shopping")
+    make_item(greetings, native_lang="eng", target_lang="fra")
+
+    assert has_milestone_items("eng", "fra", greetings.id)
+    assert not has_milestone_items("eng", "fra", shopping.id)
+    assert not has_milestone_items("spa", "fra", greetings.id)

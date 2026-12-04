@@ -2,126 +2,162 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.templating import Jinja2Templates
-from starlette.responses import RedirectResponse
+from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
-from app.conversation.authenticity import verify_and_rephrase
-from app.conversation.prompt import build_turn_reminder
-from app.conversation.signals import apply_outcomes, extract_outcomes
-from app.conversation.start import elapsed_since, start_conversation
+from app.conversation.prompt import format_elapsed
+from app.conversation.replies import elapsed_since, open_conversation, schedule_reply
+from app.conversation.session_plan import prepare_curriculum
 from app.db.conversations import (
     add_message,
     get_conversation,
-    get_judged_item_ids,
+    get_last_messages,
     get_messages,
     get_most_recent_conversation_with_persona,
     list_conversations,
-    set_claude_session_id,
 )
-from app.db.models import Persona, User
+from app.db.models import Conversation, Persona, User
 from app.db.personas import get_beginner_teacher_persona, get_persona
-from app.db.skills import get_skill_item
-from app.llm import get_llm_client
-from app.logging import get_logger
+from app.persona.availability import ensure_beginner_teacher, ensure_regular_roster
 from app.persona.selection import is_free_now, select_persona
 
-log = get_logger(__name__)
 router = APIRouter()
 templates = Jinja2Templates(directory="frontend/templates")
 
+MAX_MESSAGE_LENGTH = 2000
+_PREVIEW_LENGTH = 90
 
-def _persona_name(persona_id: int) -> str:
-    persona = get_persona(persona_id)
+
+def _redirect(url: str) -> RedirectResponse:
+    return RedirectResponse(url=url, status_code=303)
+
+
+def _is_fetch(request: Request) -> bool:
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+def _owned_conversation(conversation_id: int, user: User) -> Conversation | None:
+    conversation = get_conversation(conversation_id)
+    return conversation if conversation is not None and conversation.user_id == user.id else None
+
+
+def _persona_name(persona: Persona | None) -> str:
     return persona.name if persona is not None else "Unknown"
 
 
 @router.get("/chat")
-def chat_index(request: Request, user: User = Depends(require_user)) -> object:
+def chat_index(request: Request, user: User = Depends(require_user)) -> Response:
+    if not ensure_regular_roster(user.target_lang):
+        return templates.TemplateResponse(request, "generating.html", {})
+    prepare_curriculum(user)
+
     conversations = list_conversations(user.id)
-    rows = [{"conversation": c, "persona_name": _persona_name(c.persona_id)} for c in conversations]
+    last_messages = get_last_messages([c.id for c in conversations])
+    personas = {persona_id: get_persona(persona_id) for persona_id in {c.persona_id for c in conversations}}
+    rows = []
+    for conversation in conversations:
+        persona = personas.get(conversation.persona_id)
+        last = last_messages.get(conversation.id)
+        if conversation.reply_status == "pending":
+            preview = "typing…"
+        elif last is None:
+            preview = ""
+        else:
+            preview = ("You: " if last.role == "user" else "") + last.text
+        since = elapsed_since(last.created_at if last is not None else conversation.started_at)
+        rows.append(
+            {
+                "id": conversation.id,
+                "persona_name": _persona_name(persona),
+                "is_teacher": persona is not None and persona.is_beginner_teacher,
+                "preview": preview if len(preview) <= _PREVIEW_LENGTH else preview[: _PREVIEW_LENGTH - 1] + "…",
+                "when": format_elapsed(since) if since is not None else "",
+            }
+        )
 
-    # A heads-up before committing to a thread, not just an after-the-fact "sorry, busy" reply -
-    # scoped to personas the user actually has a relationship with, not the whole roster.
-    known_persona_ids = {c.persona_id for c in conversations}
-    known_personas = [p for pid in known_persona_ids if (p := get_persona(pid)) is not None]
-    available_now = sorted(p.name for p in known_personas if is_free_now(p))
-    probably_busy = sorted(p.name for p in known_personas if not is_free_now(p))
-
+    friends = [p for p in personas.values() if p is not None and not p.is_beginner_teacher]
     return templates.TemplateResponse(
-        request, "chat_index.html", {"rows": rows, "available_now": available_now, "probably_busy": probably_busy}
+        request,
+        "chat_index.html",
+        {
+            "rows": rows,
+            "available_now": sorted(p.name for p in friends if is_free_now(p)),
+            "probably_busy": sorted(p.name for p in friends if not is_free_now(p)),
+        },
     )
 
 
 @router.post("/chat/new")
-def chat_new(request: Request, user: User = Depends(require_user)) -> RedirectResponse:
-    llm = get_llm_client()
-    persona = select_persona(user)
-    conversation = start_conversation(llm, user, persona, "(greet the learner and start the conversation)")
-    return RedirectResponse(url=f"/chat/{conversation.id}", status_code=303)
+def chat_new(user: User = Depends(require_user)) -> RedirectResponse:
+    if not ensure_regular_roster(user.target_lang):
+        return _redirect("/chat")
+    conversation = open_conversation(user, select_persona(user))
+    schedule_reply(conversation.id)
+    return _redirect(f"/chat/{conversation.id}")
 
 
 @router.post("/chat/teacher")
-def chat_teacher(request: Request, user: User = Depends(require_user)) -> RedirectResponse:
-    """The beginner-teacher is a standing, on-demand reference, not a one-time onboarding step -
-    continues the existing help thread if one exists, rather than starting a fresh one each time."""
-    teacher: Persona | None = get_beginner_teacher_persona(user.target_lang)
+def chat_teacher(user: User = Depends(require_user)) -> RedirectResponse:
+    """The beginner-teacher is a standing thread: reopen it rather than starting a new one each time."""
+    if not ensure_beginner_teacher(user.target_lang):
+        return _redirect("/chat")
+    teacher = get_beginner_teacher_persona(user.target_lang)
     if teacher is None:
-        return RedirectResponse(url="/chat", status_code=303)
-
+        return _redirect("/chat")
     existing = get_most_recent_conversation_with_persona(user.id, teacher.id)
     if existing is not None:
-        return RedirectResponse(url=f"/chat/{existing.id}", status_code=303)
+        return _redirect(f"/chat/{existing.id}")
+    conversation = open_conversation(user, teacher)
+    schedule_reply(conversation.id)
+    return _redirect(f"/chat/{conversation.id}")
 
-    conversation = start_conversation(get_llm_client(), user, teacher, "(greet the learner and start the conversation)")
-    return RedirectResponse(url=f"/chat/{conversation.id}", status_code=303)
+
+def _thread_context(conversation: Conversation) -> dict[str, object]:
+    return {
+        "conversation": conversation,
+        "messages": get_messages(conversation.id),
+        "persona_name": _persona_name(get_persona(conversation.persona_id)),
+    }
 
 
 @router.get("/chat/{conversation_id}")
-def chat_view(request: Request, conversation_id: int, user: User = Depends(require_user)) -> object:
-    conversation = get_conversation(conversation_id)
-    if conversation is None or conversation.user_id != user.id:
-        return RedirectResponse(url="/chat", status_code=303)
-    messages = get_messages(conversation_id)
-    persona_name = _persona_name(conversation.persona_id)
+def chat_view(request: Request, conversation_id: int, user: User = Depends(require_user)) -> Response:
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return _redirect("/chat")
     return templates.TemplateResponse(
-        request, "chat.html", {"conversation": conversation, "messages": messages, "persona_name": persona_name}
+        request, "chat.html", {**_thread_context(conversation), "max_length": MAX_MESSAGE_LENGTH}
     )
+
+
+@router.get("/chat/{conversation_id}/thread")
+def chat_thread(request: Request, conversation_id: int, user: User = Depends(require_user)) -> Response:
+    """The message list alone - polled by the chat page while a reply is on its way."""
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return Response(status_code=404)
+    return templates.TemplateResponse(request, "_thread.html", _thread_context(conversation))
 
 
 @router.post("/chat/{conversation_id}/message")
 def chat_send(
-    request: Request, conversation_id: int, text: str = Form(...), user: User = Depends(require_user)
-) -> RedirectResponse:
-    conversation = get_conversation(conversation_id)
-    if conversation is None or conversation.user_id != user.id:
-        return RedirectResponse(url="/chat", status_code=303)
+    request: Request, conversation_id: int, text: str = Form(""), user: User = Depends(require_user)
+) -> Response:
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return Response(status_code=404) if _is_fetch(request) else _redirect("/chat")
+    text = text.strip()[:MAX_MESSAGE_LENGTH]
+    if text:
+        add_message(conversation_id, "user", text)
+        schedule_reply(conversation_id)
+    return Response(status_code=204) if _is_fetch(request) else _redirect(f"/chat/{conversation_id}")
 
-    previous_messages = get_messages(conversation_id)
-    time_since_last_message = elapsed_since(previous_messages[-1].created_at if previous_messages else None)
 
-    user_message = add_message(conversation_id, "user", text)
-
-    already_judged = get_judged_item_ids(conversation_id)
-    pending_item_ids = [item_id for item_id in conversation.target_item_ids if item_id not in already_judged]
-    pending_items = [item for item_id in pending_item_ids if (item := get_skill_item(item_id)) is not None]
-    outcomes = extract_outcomes(get_llm_client(), pending_items, text)
-    apply_outcomes(user.id, user_message.id, outcomes)
-
-    # The reminder is sent to the model only - add_message above already stored the clean text,
-    # so the user's own transcript never shows it. See build_turn_reminder's docstring for why
-    # this exists (the system prompt is fixed for the whole CLI session, so long conversations
-    # need something fresher to keep the session's focus from fading with distance).
-    persona = get_persona(conversation.persona_id)
-    resolved_ids = {outcome.item_id for outcome in outcomes}
-    still_pending_items = [item for item in pending_items if item.id not in resolved_ids]
-    reminder = build_turn_reminder(persona, still_pending_items, time_since_last_message) if persona is not None else ""
-    llm_message = f"{reminder}\n\n{text}" if reminder else text
-
-    reply_text, session_id = get_llm_client().generate("", conversation.claude_session_id, llm_message)
-    if conversation.claude_session_id is None:
-        set_claude_session_id(conversation_id, session_id)
-    if persona is not None:
-        reply_text = verify_and_rephrase(get_llm_client(), persona, reply_text, still_pending_items)
-    add_message(conversation_id, "assistant", reply_text)
-
-    return RedirectResponse(url=f"/chat/{conversation_id}", status_code=303)
+@router.post("/chat/{conversation_id}/retry")
+def chat_retry(request: Request, conversation_id: int, user: User = Depends(require_user)) -> Response:
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return Response(status_code=404) if _is_fetch(request) else _redirect("/chat")
+    if conversation.reply_status == "failed":
+        schedule_reply(conversation_id)
+    return Response(status_code=204) if _is_fetch(request) else _redirect(f"/chat/{conversation_id}")

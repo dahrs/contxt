@@ -8,6 +8,8 @@ SkillItemType = Literal["vocab", "grammar", "syntax", "phonetic", "register"]
 MessageRole = Literal["user", "assistant"]
 ItemOutcome = Literal["correct", "hesitant", "incorrect", "avoided"]
 EngagementValence = Literal["positive", "negative"]
+GenerationStatus = Literal["running", "failed"]
+ReplyStatus = Literal["idle", "pending", "failed"]
 
 
 class User(BaseModel):
@@ -36,8 +38,9 @@ class SkillItem(BaseModel):
     type: SkillItemType
     native_lang: str
     target_lang: str
-    content: str
     milestone_id: int
+    target_form: str
+    notes: str
     prerequisite_ids: list[int]
 
 
@@ -58,7 +61,11 @@ class Conversation(BaseModel):
     topic: str
     claude_session_id: str | None
     target_item_ids: list[int]
+    engagement_topic_ids: list[int]
     is_proactive: bool
+    reply_status: ReplyStatus
+    reply_error: str | None
+    answered_through_message_id: int
     started_at: str
 
 
@@ -109,3 +116,10 @@ class EngagementTopic(BaseModel):
     follow_up_note: str
     surfaced_at: str | None
     created_at: str
+
+
+class GenerationJob(BaseModel):
+    key: str
+    status: GenerationStatus
+    started_at: str
+    error: str | None

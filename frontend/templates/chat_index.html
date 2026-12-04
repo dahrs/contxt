@@ -11,13 +11,21 @@
   </header>
   {% if available_now or probably_busy %}
   <p class="availability">
-    {% if available_now %}<span class="available">Available now: {{ available_now|join(", ") }}</span>{% endif %}
+    {% if available_now %}<span class="available">Around now: {{ available_now|join(", ") }}</span>{% endif %}
     {% if probably_busy %}<span class="busy">Probably busy: {{ probably_busy|join(", ") }}</span>{% endif %}
   </p>
   {% endif %}
   <ul class="conversation-list">
     {% for row in rows %}
-    <li><a href="/chat/{{ row.conversation.id }}">{{ row.persona_name }} - {{ row.conversation.topic }} - {{ row.conversation.started_at }}</a></li>
+    <li>
+      <a href="/chat/{{ row.id }}">
+        <span class="conversation-top">
+          <span class="conversation-name">{{ row.persona_name }}{% if row.is_teacher %} <span class="badge">teacher</span>{% endif %}</span>
+          <span class="conversation-when">{{ row.when }}</span>
+        </span>
+        <span class="conversation-preview">{{ row.preview }}</span>
+      </a>
+    </li>
     {% else %}
     <li class="empty">No conversations yet - start one above.</li>
     {% endfor %}

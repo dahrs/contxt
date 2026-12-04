@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 
-from app.srs.scheduler import introduce, is_due, review
+from app.srs.scheduler import introduce, review
 
 
 def test__introduce_creates_fresh_unreviewed_state() -> None:
@@ -39,12 +39,3 @@ def test__review_easy_pushes_due_date_further_than_again() -> None:
     again = review(state, "again")
 
     assert datetime.fromisoformat(easy.due_at) > datetime.fromisoformat(again.due_at)
-
-
-def test__is_due_true_for_past_due_date_false_for_future() -> None:
-    now = datetime.now(UTC)
-    past = introduce(user_id=1, item_id=1).model_copy(update={"due_at": (now - timedelta(days=1)).isoformat()})
-    future = introduce(user_id=1, item_id=1).model_copy(update={"due_at": (now + timedelta(days=1)).isoformat()})
-
-    assert is_due(past, as_of=now) is True
-    assert is_due(future, as_of=now) is False

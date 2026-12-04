@@ -131,6 +131,58 @@ button.secondary { background: var(--bubble-assistant); color: var(--bubble-assi
 }
 .composer input { flex: 1; }
 
+#thread { display: flex; flex-direction: column; gap: 10px; }
+
+.bubble.typing { color: var(--muted); font-style: italic; }
+.dots span { animation: blink 1.4s infinite both; }
+.dots span:nth-child(2) { animation-delay: 0.2s; }
+.dots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+
+.notice {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.notice button { padding: 6px 12px; font-size: 0.9rem; }
+
+.conversation-list li a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+.conversation-list li a:hover { background: var(--bubble-assistant); }
+.conversation-top { display: flex; justify-content: space-between; gap: 8px; }
+.conversation-name { font-weight: 600; }
+.conversation-when { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+.conversation-preview {
+  font-size: 0.9rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.badge {
+  font-size: 0.7rem;
+  font-weight: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bubble-assistant);
+  color: var(--muted);
+}
+
+label.checkbox { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+label.checkbox input { width: auto; }
+button:disabled { opacity: 0.6; cursor: default; }
+
 @media (min-width: 900px) {
   .list-card, .chat-card { max-width: 720px; }
 }

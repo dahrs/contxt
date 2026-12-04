@@ -12,8 +12,9 @@ def _row_to_skill_item(row: sqlite3.Row, prerequisite_ids: list[int]) -> SkillIt
         type=row["type"],
         native_lang=row["native_lang"],
         target_lang=row["target_lang"],
-        content=row["content"],
         milestone_id=row["milestone_id"],
+        target_form=row["target_form"],
+        notes=row["notes"],
         prerequisite_ids=prerequisite_ids,
     )
 
@@ -27,14 +28,16 @@ def create_skill_item(
     item_type: SkillItemType,
     native_lang: str,
     target_lang: str,
-    content: str,
     milestone_id: int,
+    target_form: str,
+    notes: str,
     prerequisite_ids: list[int] | None = None,
 ) -> SkillItem:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO skill_items (type, native_lang, target_lang, content, milestone_id) VALUES (?, ?, ?, ?, ?)",
-            (item_type, native_lang, target_lang, content, milestone_id),
+            "INSERT INTO skill_items (type, native_lang, target_lang, milestone_id, target_form, notes) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (item_type, native_lang, target_lang, milestone_id, target_form, notes),
         )
         item_id = cur.lastrowid
         if item_id is None:
@@ -57,9 +60,25 @@ def get_skill_item(item_id: int) -> SkillItem | None:
         return _row_to_skill_item(row, _prerequisite_ids(conn, item_id))
 
 
+def get_skill_items(item_ids: list[int]) -> list[SkillItem]:
+    """In the order given; ids that no longer exist are skipped."""
+    items = [get_skill_item(item_id) for item_id in item_ids]
+    return [item for item in items if item is not None]
+
+
 def list_skill_items(native_lang: str, target_lang: str) -> list[SkillItem]:
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM skill_items WHERE native_lang = ? AND target_lang = ?", (native_lang, target_lang)
+            "SELECT * FROM skill_items WHERE native_lang = ? AND target_lang = ? ORDER BY id",
+            (native_lang, target_lang),
         ).fetchall()
         return [_row_to_skill_item(row, _prerequisite_ids(conn, row["id"])) for row in rows]
+
+
+def has_milestone_items(native_lang: str, target_lang: str, milestone_id: int) -> bool:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM skill_items WHERE native_lang = ? AND target_lang = ? AND milestone_id = ? LIMIT 1",
+            (native_lang, target_lang, milestone_id),
+        ).fetchone()
+    return row is not None

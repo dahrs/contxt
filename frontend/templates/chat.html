@@ -1,19 +1,19 @@
 {% extends "base.html" %}
 {% block title %}contxt - {{ persona_name }}{% endblock %}
+{% block head %}{% if conversation.reply_status == "pending" %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endif %}{% endblock %}
 {% block content %}
 <div class="chat-card">
   <header class="chat-header">
-    <a href="/chat" class="back-link">&larr;</a>
+    <a href="/chat" class="back-link" aria-label="Back to conversations">&larr;</a>
     <h1>{{ persona_name }} <span class="topic-tag">{{ conversation.topic }}</span></h1>
   </header>
-  <div class="messages">
-    {% for message in messages %}
-    <div class="bubble {{ message.role }}">{{ message.text }}</div>
-    {% endfor %}
+  <div class="messages" id="messages" data-thread-url="/chat/{{ conversation.id }}/thread">
+    {% include "_thread.html" %}
   </div>
-  <form method="post" action="/chat/{{ conversation.id }}/message" class="composer">
-    <input type="text" name="text" placeholder="Type a message..." required autofocus autocomplete="off">
+  <form method="post" action="/chat/{{ conversation.id }}/message" class="composer" id="composer" data-async>
+    <input type="text" name="text" placeholder="Type a message…" required autofocus autocomplete="off" maxlength="{{ max_length }}">
     <button type="submit">Send</button>
   </form>
 </div>
+<script src="/static/chat.js" defer></script>
 {% endblock %}

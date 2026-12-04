@@ -15,7 +15,11 @@ def _row_to_conversation(row: sqlite3.Row) -> Conversation:
         topic=row["topic"],
         claude_session_id=row["claude_session_id"],
         target_item_ids=json.loads(row["target_item_ids_json"]),
+        engagement_topic_ids=json.loads(row["engagement_topic_ids_json"]),
         is_proactive=bool(row["is_proactive"]),
+        reply_status=row["reply_status"],
+        reply_error=row["reply_error"],
+        answered_through_message_id=row["answered_through_message_id"],
         started_at=row["started_at"],
     )
 
@@ -31,13 +35,26 @@ def _row_to_message(row: sqlite3.Row) -> Message:
 
 
 def create_conversation(
-    user_id: int, persona_id: int, topic: str, target_item_ids: list[int], is_proactive: bool = False
+    user_id: int,
+    persona_id: int,
+    topic: str,
+    target_item_ids: list[int],
+    engagement_topic_ids: list[int] | None = None,
+    is_proactive: bool = False,
 ) -> Conversation:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO conversations (user_id, persona_id, topic, target_item_ids_json, is_proactive) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (user_id, persona_id, topic, json.dumps(target_item_ids), is_proactive),
+            "INSERT INTO conversations "
+            "(user_id, persona_id, topic, target_item_ids_json, engagement_topic_ids_json, is_proactive) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                user_id,
+                persona_id,
+                topic,
+                json.dumps(target_item_ids),
+                json.dumps(engagement_topic_ids or []),
+                is_proactive,
+            ),
         )
         conversation_id = cur.lastrowid
         if conversation_id is None:
@@ -52,42 +69,169 @@ def get_conversation(conversation_id: int) -> Conversation | None:
     return _row_to_conversation(row) if row is not None else None
 
 
+def list_conversations(user_id: int) -> list[Conversation]:
+    """Most recently active first (latest message, or start time for a conversation with none yet)."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.* FROM conversations c
+            WHERE c.user_id = ?
+            ORDER BY COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id), 0) DESC, c.id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+    return [_row_to_conversation(row) for row in rows]
+
+
 def add_message(conversation_id: int, role: MessageRole, text: str) -> Message:
     with get_connection() as conn:
-        cur = conn.execute(
-            "INSERT INTO messages (conversation_id, role, text) VALUES (?, ?, ?)",
-            (conversation_id, role, text),
-        )
-        message_id = cur.lastrowid
-        if message_id is None:
-            raise RuntimeError("insert into messages did not return a row id")
-        row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        return _insert_message(conn, conversation_id, role, text)
+
+
+def _insert_message(conn: sqlite3.Connection, conversation_id: int, role: MessageRole, text: str) -> Message:
+    cur = conn.execute(
+        "INSERT INTO messages (conversation_id, role, text) VALUES (?, ?, ?)", (conversation_id, role, text)
+    )
+    message_id = cur.lastrowid
+    if message_id is None:
+        raise RuntimeError("insert into messages did not return a row id")
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
     return _row_to_message(row)
 
 
 def get_messages(conversation_id: int) -> list[Message]:
-    # created_at has only millisecond precision - id is the tiebreaker that actually guarantees
-    # insertion order when two messages land in the same millisecond.
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC",
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id ASC", (conversation_id,)
+        ).fetchall()
+    return [_row_to_message(row) for row in rows]
+
+
+def get_last_messages(conversation_ids: list[int]) -> dict[int, Message]:
+    if not conversation_ids:
+        return {}
+    placeholders = ",".join("?" for _ in conversation_ids)
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT m.* FROM messages m
+            WHERE m.id IN (
+                SELECT MAX(id) FROM messages WHERE conversation_id IN ({placeholders}) GROUP BY conversation_id
+            )
+            """,
+            conversation_ids,
+        ).fetchall()
+    return {row["conversation_id"]: _row_to_message(row) for row in rows}
+
+
+def get_unanswered_user_messages(conversation_id: int) -> list[Message]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.conversation_id = ? AND m.role = 'user' AND m.id > c.answered_through_message_id
+            ORDER BY m.id ASC
+            """,
             (conversation_id,),
         ).fetchall()
     return [_row_to_message(row) for row in rows]
 
 
-def set_claude_session_id(conversation_id: int, claude_session_id: str) -> None:
+def record_opening_message(conversation_id: int, claude_session_id: str, text: str) -> Message | None:
+    """Session id and opening message land together, so a crash can't leave a session with no opener.
+    None (and nothing written) if the conversation already has one - a second job got there first."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE conversations SET claude_session_id = ? WHERE id = ? AND claude_session_id IS NULL",
+            (claude_session_id, conversation_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        return _insert_message(conn, conversation_id, "assistant", text)
+
+
+def record_reply(conversation_id: int, text: str, answered_through_message_id: int) -> Message | None:
+    """Stores the reply and advances the watermark together. None (and nothing written) if those
+    messages were already answered - a second job got there first."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE conversations SET answered_through_message_id = ? WHERE id = ? AND answered_through_message_id < ?",
+            (answered_through_message_id, conversation_id, answered_through_message_id),
+        )
+        if cur.rowcount != 1:
+            return None
+        return _insert_message(conn, conversation_id, "assistant", text)
+
+
+def add_conversation_targets(conversation_id: int, item_ids: list[int]) -> list[int]:
+    """Appends items to the conversation's targets (skipping ones already there); returns the full list."""
+    with get_connection() as conn:
+        row = conn.execute("SELECT target_item_ids_json FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+        if row is None:
+            raise LookupError(f"conversation {conversation_id} does not exist")
+        targets: list[int] = json.loads(row["target_item_ids_json"])
+        targets += [item_id for item_id in item_ids if item_id not in targets]
+        conn.execute(
+            "UPDATE conversations SET target_item_ids_json = ? WHERE id = ?", (json.dumps(targets), conversation_id)
+        )
+    return targets
+
+
+def count_user_messages(conversation_id: int) -> int:
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND role = 'user'", (conversation_id,)
+        ).fetchone()
+    count: int = row["n"]
+    return count
+
+
+def claim_reply(conversation_id: int) -> bool:
+    """True if this call moved the conversation to 'pending' and so owns starting its reply job;
+    False if a job is already pending/running for it (that job will pick up any new messages)."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE conversations SET reply_status = 'pending', reply_error = NULL "
+            "WHERE id = ? AND reply_status != 'pending'",
+            (conversation_id,),
+        )
+    return cur.rowcount == 1
+
+
+def release_reply_if_caught_up(conversation_id: int) -> bool:
+    """Atomically marks the reply job done, unless a user message arrived that it hasn't answered yet
+    (False: the job must keep going). Pairs with claim_reply so no message is ever left unanswered."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE conversations SET reply_status = 'idle'
+            WHERE id = ? AND reply_status = 'pending' AND claude_session_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM messages m
+                  WHERE m.conversation_id = conversations.id AND m.role = 'user'
+                    AND m.id > conversations.answered_through_message_id
+              )
+            """,
+            (conversation_id,),
+        )
+    return cur.rowcount == 1
+
+
+def fail_reply(conversation_id: int, error: str) -> None:
     with get_connection() as conn:
         conn.execute(
-            "UPDATE conversations SET claude_session_id = ? WHERE id = ?",
-            (claude_session_id, conversation_id),
+            "UPDATE conversations SET reply_status = 'failed', reply_error = ? WHERE id = ?", (error, conversation_id)
         )
 
 
+def list_pending_reply_conversation_ids() -> list[int]:
+    with get_connection() as conn:
+        rows = conn.execute("SELECT id FROM conversations WHERE reply_status = 'pending' ORDER BY id").fetchall()
+    return [row["id"] for row in rows]
+
+
 def get_judged_item_ids(conversation_id: int) -> set[int]:
-    """Item ids that already got an outcome recorded earlier in this conversation - once an item
-    has a definitive outcome, later unrelated messages shouldn't re-judge it (and risk marking it
-    "avoided" just because that message happened to be about something else)."""
+    """Items that already got an outcome earlier in this conversation - not re-judged later."""
     with get_connection() as conn:
         rows = conn.execute(
             """
@@ -101,16 +245,6 @@ def get_judged_item_ids(conversation_id: int) -> set[int]:
     return {row["item_id"] for row in rows}
 
 
-def list_conversations(user_id: int) -> list[Conversation]:
-    # started_at has only millisecond precision - id is the tiebreaker that actually guarantees
-    # insertion order when two conversations land in the same millisecond.
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM conversations WHERE user_id = ? ORDER BY started_at DESC, id DESC", (user_id,)
-        ).fetchall()
-    return [_row_to_conversation(row) for row in rows]
-
-
 def get_recent_topics(user_id: int, limit: int = 5) -> list[str]:
     with get_connection() as conn:
         rows = conn.execute(
@@ -120,12 +254,46 @@ def get_recent_topics(user_id: int, limit: int = 5) -> list[str]:
     return [row["topic"] for row in rows]
 
 
+def get_recent_target_item_ids(user_id: int, conversation_limit: int) -> set[int]:
+    """Every item targeted by the user's `conversation_limit` most recent conversations."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT target_item_ids_json FROM conversations WHERE user_id = ? "
+            "ORDER BY started_at DESC, id DESC LIMIT ?",
+            (user_id, conversation_limit),
+        ).fetchall()
+    return {item_id for row in rows for item_id in json.loads(row["target_item_ids_json"])}
+
+
 def add_item_event(message_id: int, item_id: int, outcome: ItemOutcome) -> None:
     with get_connection() as conn:
         conn.execute(
             "INSERT INTO message_item_events (message_id, item_id, outcome) VALUES (?, ?, ?)",
             (message_id, item_id, outcome),
         )
+
+
+def add_item_exposures(message_id: int, item_ids: list[int]) -> None:
+    with get_connection() as conn:
+        conn.executemany(
+            "INSERT OR IGNORE INTO message_item_exposures (message_id, item_id) VALUES (?, ?)",
+            [(message_id, item_id) for item_id in item_ids],
+        )
+
+
+def get_shown_item_ids(conversation_id: int) -> set[int]:
+    """Items a persona message in this conversation has already used."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT x.item_id
+            FROM message_item_exposures x
+            JOIN messages m ON m.id = x.message_id
+            WHERE m.conversation_id = ?
+            """,
+            (conversation_id,),
+        ).fetchall()
+    return {row["item_id"] for row in rows}
 
 
 def get_most_recent_persona_id(user_id: int) -> int | None:
@@ -138,10 +306,8 @@ def get_most_recent_persona_id(user_id: int) -> int | None:
 
 
 def get_persona_engagement_token_counts(user_id: int) -> dict[int, int]:
-    """Space-separated-token count of the user's *own* messages (never the persona's), summed per
-    persona - used to rank "who the user talks to most" for picking a proactive-outreach sender.
-    The beginner-teacher is excluded here at the source, not filtered out by callers, since they're
-    never a candidate for this regardless of how much the user leans on them for help."""
+    """Whitespace-token count of the user's own messages, summed per persona (beginner-teacher excluded) -
+    ranks who the user talks to most, for picking a proactive-outreach sender."""
     with get_connection() as conn:
         rows = conn.execute(
             """
@@ -159,19 +325,20 @@ def get_persona_engagement_token_counts(user_id: int) -> dict[int, int]:
     return counts
 
 
-def get_most_recent_conversation_with_persona(user_id: int, persona_id: int) -> Conversation | None:
+def get_most_recent_conversation_with_persona(
+    user_id: int, persona_id: int, exclude_conversation_id: int | None = None
+) -> Conversation | None:
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT * FROM conversations WHERE user_id = ? AND persona_id = ? "
+            "SELECT * FROM conversations WHERE user_id = ? AND persona_id = ? AND id != ? "
             "ORDER BY started_at DESC, id DESC LIMIT 1",
-            (user_id, persona_id),
+            (user_id, persona_id, exclude_conversation_id or 0),
         ).fetchone()
     return _row_to_conversation(row) if row is not None else None
 
 
 def get_messages_with_persona_after(user_id: int, persona_id: int, after_message_id: int) -> list[Message]:
-    """Every message from any of this user's conversations with this persona, newer than
-    `after_message_id` - used to catch up a persona's relationship memory across conversations."""
+    """Every message from this user's conversations with this persona newer than `after_message_id`."""
     with get_connection() as conn:
         rows = conn.execute(
             """

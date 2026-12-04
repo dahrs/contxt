@@ -4,11 +4,24 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}contxt{% endblock %}</title>
+  {% block head %}{% endblock %}
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <main class="page">
     {% block content %}{% endblock %}
   </main>
+  <script>
+    // Plain form posts can take a moment; show that the click registered. Async forms handle this themselves.
+    document.querySelectorAll("form:not([data-async])").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        var button = form.querySelector("button[type=submit]");
+        if (button) {
+          button.disabled = true;
+          button.textContent = "Please wait…";
+        }
+      });
+    });
+  </script>
 </body>
 </html>

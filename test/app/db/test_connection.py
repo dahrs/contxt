@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from app.config import settings
+from app.db.connection import SCHEMA_VERSION, init_db
+from app.db.conversations import get_conversation, list_conversations
+from app.db.skills import list_skill_items
+
+_V0_SCHEMA = (Path(__file__).parents[2] / "fixtures" / "schema_v0.sql").read_text()
+
+
+def _user_version() -> int:
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+    return version
+
+
+def _seed_v0_database() -> None:
+    """A pre-versioning database like the one deployed before migrations existed."""
+    settings.db_path.unlink()
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        conn.executescript(_V0_SCHEMA)
+        conn.executescript(
+            """
+            INSERT INTO users (id, username, password_hash, display_name, native_lang, target_lang)
+                VALUES (1, 'alice', 'x', 'Alice', 'fra', 'jpn');
+            INSERT INTO milestones (id, name, description, cefr_level) VALUES (1, 'Greetings', 'd', 'A1');
+            INSERT INTO skill_items (id, type, native_lang, target_lang, content, milestone_id)
+                VALUES (1, 'vocab', 'fra', 'jpn', 'Pour dire bonjour, utilise こんにちは', 1);
+            INSERT INTO personas (id, target_lang, name, origin, age, background, physical_description,
+                psychological_profile, social_habits, explanation_style, teaching_philosophy, correction_style,
+                preferred_medium, vocabulary_strictness, cultural_depth, timezone, daily_routine, free_hours_json)
+                VALUES (1, 'jpn', 'Kenji', 'Osaka', 30, '', '', '', '', '', '', '', '', '', '', 'Asia/Tokyo', '', '[]');
+            INSERT INTO conversations (id, user_id, persona_id, topic, claude_session_id, target_item_ids_json)
+                VALUES (1, 1, 1, 'food', 's1', '[1]'),
+                       (2, 1, 1, 'music', NULL, '[1]'),
+                       (3, 1, 1, 'travel', 's3', '[1]');
+            INSERT INTO messages (id, conversation_id, role, text) VALUES
+                (1, 1, 'assistant', 'hi'), (2, 1, 'user', 'hello'), (3, 1, 'assistant', 'how are you?'),
+                (4, 3, 'assistant', 'hey'), (5, 3, 'user', 'still waiting for a reply');
+            """
+        )
+
+
+def test__init_db_creates_a_fresh_database_at_the_current_version() -> None:
+    assert _user_version() == SCHEMA_VERSION
+
+
+def test__init_db_is_idempotent() -> None:
+    init_db()
+    init_db()
+
+    assert _user_version() == SCHEMA_VERSION
+
+
+def test__migration_from_v0_reaches_the_current_version_and_backs_up_first() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    assert _user_version() == SCHEMA_VERSION
+    backups = list((settings.data_dir / "backups").glob("contxt-v0-*.sqlite3"))
+    assert len(backups) == 1
+
+
+def test__migration_from_v0_drops_old_native_language_content_and_ghost_conversations() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    assert list_skill_items("fra", "jpn") == []
+    assert [c.id for c in list_conversations(1)] == [3, 1]  # #2 never got an opening message
+    assert all(c.target_item_ids == [] for c in list_conversations(1))
+
+
+def test__migration_from_v0_tracks_what_was_already_answered() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    answered = get_conversation(1)
+    unanswered = get_conversation(3)
+    assert answered is not None and unanswered is not None
+    assert (answered.answered_through_message_id, answered.reply_status) == (2, "idle")
+    assert (unanswered.answered_through_message_id, unanswered.reply_status) == (0, "pending")

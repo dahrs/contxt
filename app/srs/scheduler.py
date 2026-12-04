@@ -51,8 +51,3 @@ def review(state: UserItemState, rating: MemoryRating) -> UserItemState:
             "due_at": updated_card.due.isoformat(),
         }
     )
-
-
-def is_due(state: UserItemState, as_of: datetime | None = None) -> bool:
-    as_of = as_of or _utc_now()
-    return datetime.fromisoformat(state.due_at) <= as_of

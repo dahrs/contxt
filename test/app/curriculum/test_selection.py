@@ -14,8 +14,9 @@ def _item(id_: int, milestone_id: int = 1, prerequisite_ids: list[int] | None = 
         type="vocab",
         native_lang="eng",
         target_lang="fra",
-        content=f"item-{id_}",
         milestone_id=milestone_id,
+        target_form=f"item-{id_}",
+        notes="n",
         prerequisite_ids=prerequisite_ids or [],
     )
 

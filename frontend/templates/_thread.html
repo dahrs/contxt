@@ -1,0 +1,15 @@
+<div id="thread" data-status="{{ conversation.reply_status }}">
+  {% for message in messages %}
+  <div class="bubble {{ message.role }}">{{ message.text }}</div>
+  {% endfor %}
+  {% if conversation.reply_status == "pending" %}
+  <div class="bubble assistant typing" aria-live="polite">{{ persona_name }} is typing<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></div>
+  {% elif conversation.reply_status == "failed" %}
+  <div class="notice" role="status">
+    <span>{{ persona_name }} couldn't reply just now.</span>
+    <form method="post" action="/chat/{{ conversation.id }}/retry" data-async data-retry>
+      <button type="submit" class="secondary">Try again</button>
+    </form>
+  </div>
+  {% endif %}
+</div>

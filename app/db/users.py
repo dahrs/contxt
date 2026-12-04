@@ -5,6 +5,12 @@ import sqlite3
 from app.db.connection import get_connection
 from app.db.models import User
 
+# A new user has no conversation history yet to infer real interests from (see
+# app.persona.memory.sync_after_conversation, the only other writer of interests) - select_topic
+# requires a non-empty set, so every user starts with this generic, broadly-applicable seed. Real
+# engagement signal takes over and reweights/extends it from their first conversation onward.
+_DEFAULT_INTERESTS: dict[str, float] = {"travel": 1.0, "food": 1.0, "movies": 1.0, "music": 1.0, "daily life": 1.0}
+
 
 def _row_to_user(row: sqlite3.Row) -> User:
     return User(
@@ -42,6 +48,7 @@ def create_user(
     user = get_user_by_id(user_id)
     if user is None:
         raise RuntimeError(f"failed to read back newly created user {user_id}")
+    set_interests(user_id, _DEFAULT_INTERESTS)
     return user
 
 

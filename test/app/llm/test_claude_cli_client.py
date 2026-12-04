@@ -2,80 +2,132 @@ from __future__ import annotations
 
 import json
 import subprocess
+from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
-from app.llm.claude_cli_client import ClaudeCliClient, ClaudeCliError, _strip_code_fence
-
-
-def test__strip_code_fence_passes_through_plain_text() -> None:
-    assert _strip_code_fence('{"a": 1}') == '{"a": 1}'
+from app.llm.claude_cli_client import ClaudeCliClient, ClaudeCliError
+from app.llm.client import LLMError
 
 
-def test__strip_code_fence_unwraps_json_tagged_fence() -> None:
-    fenced = '```json\n{"a": 1}\n```'
-
-    assert _strip_code_fence(fenced) == '{"a": 1}'
+class _Verdict(BaseModel):
+    ok: bool
 
 
-def test__strip_code_fence_unwraps_untagged_fence() -> None:
-    fenced = '```\n{"a": 1}\n```'
+class _FakeRun:
+    def __init__(self, stdout: str, returncode: int = 0, stderr: str = "") -> None:
+        self.result = subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
+        self.calls: list[tuple[list[str], str | None]] = []
 
-    assert _strip_code_fence(fenced) == '{"a": 1}'
-
-
-def _fake_completed(stdout: str, returncode: int = 0) -> subprocess.CompletedProcess[str]:
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr="")
-
-
-def _success_payload(result: str, session_id: str = "session-1") -> str:
-    return json.dumps({"result": result, "session_id": session_id, "is_error": False})
+    def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        self.calls.append((command, kwargs.get("input")))
+        return self.result
 
 
-def test__judge_returns_fence_stripped_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _fake_completed(_success_payload('```json\n{"x": 1}\n```')))
-
-    result = ClaudeCliClient().judge("system", "prompt")
-
-    assert result == '{"x": 1}'
+def _payload(**fields: object) -> str:
+    return json.dumps({"is_error": False, "session_id": "session-1", "result": "hello", **fields})
 
 
-def test__generate_returns_text_and_session_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _fake_completed(_success_payload("bonjour", "session-xyz")))
-
-    text, session_id = ClaudeCliClient().generate("system", None, "salut")
-
-    assert text == "bonjour"
-    assert session_id == "session-xyz"
+@pytest.fixture
+def fake_run(monkeypatch: pytest.MonkeyPatch) -> _FakeRun:
+    run = _FakeRun(_payload())
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", run)
+    return run
 
 
-def test__run_raises_on_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _fake_completed("", returncode=1))
+def _flag_value(command: list[str], flag: str) -> str:
+    return command[command.index(flag) + 1]
+
+
+def test__every_call_disables_all_tools_and_mcp(fake_run: _FakeRun) -> None:
+    ClaudeCliClient().generate("system", None, "hi")
+
+    command, _ = fake_run.calls[0]
+    assert _flag_value(command, "--tools") == ""
+    assert "--strict-mcp-config" in command
+    assert "--restricted" in command
+
+
+def test__generate_first_turn_sends_system_prompt_and_message_on_stdin(fake_run: _FakeRun) -> None:
+    text, session_id = ClaudeCliClient().generate("be a pirate", None, "hi there")
+
+    command, stdin = fake_run.calls[0]
+    assert (text, session_id) == ("hello", "session-1")
+    assert _flag_value(command, "--system-prompt") == "be a pirate"
+    assert "--resume" not in command
+    assert stdin == "hi there"
+    assert "hi there" not in command
+
+
+def test__generate_later_turn_resumes_without_resending_the_system_prompt(fake_run: _FakeRun) -> None:
+    ClaudeCliClient().generate("ignored", "session-1", "next")
+
+    command, _ = fake_run.calls[0]
+    assert _flag_value(command, "--resume") == "session-1"
+    assert "--system-prompt" not in command
+
+
+def test__judge_requests_and_validates_structured_output_without_persisting_a_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = _FakeRun(_payload(structured_output={"ok": True}))
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", run)
+
+    verdict = ClaudeCliClient().judge("system", "message", _Verdict)
+
+    command, _ = run.calls[0]
+    assert verdict == _Verdict(ok=True)
+    assert json.loads(_flag_value(command, "--json-schema")) == _Verdict.model_json_schema()
+    assert "--no-session-persistence" in command
+    assert _flag_value(command, "--effort") == "low"
+
+
+def test__judge_raises_when_structured_output_does_not_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", _FakeRun(_payload(structured_output={"wrong": 1})))
+
+    with pytest.raises(LLMError):
+        ClaudeCliClient().judge("system", "message", _Verdict)
+
+
+def test__error_result_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.llm.claude_cli_client.subprocess.run", _FakeRun(_payload(is_error=True, result="rate limited"), 1)
+    )
+
+    with pytest.raises(ClaudeCliError, match="rate limited"):
+        ClaudeCliClient().generate("system", None, "hi")
+
+
+def test__non_json_output_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", _FakeRun("not json", 1, "boom"))
+
+    with pytest.raises(ClaudeCliError, match="boom"):
+        ClaudeCliClient().generate("system", None, "hi")
+
+
+def test__empty_reply_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", _FakeRun(_payload(result="   ")))
 
     with pytest.raises(ClaudeCliError):
-        ClaudeCliClient().judge("system", "prompt")
+        ClaudeCliClient().generate("system", None, "hi")
 
 
-def test__run_raises_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(cmd="claude", timeout=60)
+def test__timeout_raises_an_llm_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _timeout(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(command, 1)
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", _timeout)
 
-    with pytest.raises(ClaudeCliError):
-        ClaudeCliClient().judge("system", "prompt")
-
-
-def test__run_raises_on_unparseable_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _fake_completed("not json"))
-
-    with pytest.raises(ClaudeCliError):
-        ClaudeCliClient().judge("system", "prompt")
+    with pytest.raises(LLMError, match="timed out"):
+        ClaudeCliClient().generate("system", None, "hi")
 
 
-def test__run_raises_when_payload_reports_is_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    payload = json.dumps({"result": "boom", "session_id": "s1", "is_error": True})
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: _fake_completed(payload))
+def test__missing_binary_raises_an_llm_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _missing(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError(2, "No such file or directory", "claude")
 
-    with pytest.raises(ClaudeCliError):
-        ClaudeCliClient().judge("system", "prompt")
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", _missing)
+
+    with pytest.raises(LLMError, match="could not run"):
+        ClaudeCliClient().generate("system", None, "hi")

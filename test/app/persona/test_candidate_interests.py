@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from importlib import resources
 
-from app.persona.candidate_interests import sensitive_topics
+from app.persona.candidate_interests import non_sensitive_topics, sensitive_topics
 
 
 def test__sensitive_topics_matches_sensitive_entries_in_the_real_file() -> None:
@@ -23,5 +23,6 @@ def test__sensitive_topics_excludes_non_sensitive_entries() -> None:
     assert some_non_sensitive not in sensitive_topics()
 
 
-def test__sensitive_topics_is_cached() -> None:
-    assert sensitive_topics() is sensitive_topics()
+def test__non_sensitive_topics_never_include_a_sensitive_one() -> None:
+    assert non_sensitive_topics()
+    assert not set(non_sensitive_topics()) & sensitive_topics()

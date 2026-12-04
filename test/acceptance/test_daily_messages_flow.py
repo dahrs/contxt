@@ -4,75 +4,77 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.auth.security import hash_password
-from app.db.conversations import add_message, create_conversation, list_conversations
-from app.db.users import create_user, get_user_by_id, set_interests, set_last_proactive_sent_at
+from app.db.conversations import add_message, create_conversation, get_messages, list_conversations
+from app.db.users import get_user_by_id, set_last_proactive_sent_at
+from app.llm.client import LLMError
+from app.persona.memory import ConversationSyncResult
 from scripts.send_daily_messages import main
 from test.conftest import FakeLLMClient
-from test.factories import make_persona
+from test.factories import make_persona, make_user
 
 
-def test__daily_messages_sends_a_proactive_conversation_to_an_engaged_user(
-    use_fake_llm: FakeLLMClient, capsys: pytest.CaptureFixture[str]
-) -> None:
-    current_hour = datetime.now(UTC).hour
-    persona = make_persona(free_hours=[current_hour])
-    user = create_user("alice", hash_password("testpass"), "Alice", "eng", "fra")
-    set_interests(user.id, {"travel": 1.0})
-    # Existing engagement history, with a real user-sent message so the ranking has something to go on.
+def _engaged_user(free_now: bool = True, teacher: bool = False) -> tuple[int, int]:
+    hour = datetime.now(UTC).hour if free_now else (datetime.now(UTC).hour + 12) % 24
+    persona = make_persona(free_hours=[hour], is_beginner_teacher=teacher)
+    user = make_user()
     conversation = create_conversation(user.id, persona.id, "travel", [])
     add_message(conversation.id, "user", "hello there, nice to meet you")
+    return user.id, persona.id
 
-    use_fake_llm.generate_response = ("hey, thought of you today!", "cli-session-proactive")
 
-    exit_code = main()
+def test__sends_a_proactive_opener_to_an_engaged_user(
+    use_fake_llm: FakeLLMClient, capsys: pytest.CaptureFixture[str]
+) -> None:
+    user_id, persona_id = _engaged_user()
+    use_fake_llm.judge_responses[ConversationSyncResult] = ConversationSyncResult(relationship_summary="Friendly.")
+    use_fake_llm.generate_response = ("Coucou, je pensais à toi !", "cli-session-proactive")
 
-    assert exit_code == 0
+    assert main() == 0
+
     assert "Sent 1 proactive message" in capsys.readouterr().out
-    conversations = list_conversations(user.id)
-    proactive = [c for c in conversations if c.is_proactive]
-    assert len(proactive) == 1
-    assert proactive[0].persona_id == persona.id
-    assert get_user_by_id(user.id).last_proactive_sent_at is not None  # type: ignore[union-attr]
+    proactive = [c for c in list_conversations(user_id) if c.is_proactive]
+    assert len(proactive) == 1 and proactive[0].persona_id == persona_id
+    assert [m.text for m in get_messages(proactive[0].id)] == ["Coucou, je pensais à toi !"]
+    assert "Break the ice yourself" in use_fake_llm.generate_calls[0][2]
+    assert get_user_by_id(user_id).last_proactive_sent_at is not None  # type: ignore[union-attr]
 
 
-def test__daily_messages_skips_users_with_no_conversation_history(use_fake_llm: FakeLLMClient) -> None:
+def test__skips_users_with_no_conversation_history(use_fake_llm: FakeLLMClient) -> None:
     make_persona(free_hours=list(range(24)))
-    create_user("alice", hash_password("testpass"), "Alice", "eng", "fra")
-    set_interests(1, {"travel": 1.0})
+    user = make_user()
 
-    exit_code = main()
-
-    assert exit_code == 0
-    assert list_conversations(1) == []
+    assert main() == 0
+    assert list_conversations(user.id) == []
 
 
-def test__daily_messages_respects_the_cooldown(use_fake_llm: FakeLLMClient) -> None:
-    current_hour = datetime.now(UTC).hour
-    persona = make_persona(free_hours=[current_hour])
-    user = create_user("alice", hash_password("testpass"), "Alice", "eng", "fra")
-    set_interests(user.id, {"travel": 1.0})
-    conversation = create_conversation(user.id, persona.id, "travel", [])
-    add_message(conversation.id, "user", "hello there")
-    recent = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-    set_last_proactive_sent_at(user.id, recent)
+def test__respects_the_cooldown(use_fake_llm: FakeLLMClient) -> None:
+    user_id, _ = _engaged_user()
+    set_last_proactive_sent_at(user_id, (datetime.now(UTC) - timedelta(hours=1)).isoformat())
 
-    use_fake_llm.generate_response = ("hey!", "cli-session-proactive")
     main()
 
-    proactive = [c for c in list_conversations(user.id) if c.is_proactive]
-    assert proactive == []
+    assert [c for c in list_conversations(user_id) if c.is_proactive] == []
 
 
-def test__daily_messages_never_selects_the_beginner_teacher(use_fake_llm: FakeLLMClient) -> None:
-    current_hour = datetime.now(UTC).hour
-    teacher = make_persona(is_beginner_teacher=True, free_hours=[current_hour])
-    user = create_user("alice", hash_password("testpass"), "Alice", "eng", "fra")
-    set_interests(user.id, {"travel": 1.0})
-    conversation = create_conversation(user.id, teacher.id, "help", [])
-    add_message(conversation.id, "user", "can you explain this word")
+def test__never_selects_the_beginner_teacher(use_fake_llm: FakeLLMClient) -> None:
+    user_id, _ = _engaged_user(teacher=True)
 
-    use_fake_llm.generate_response = ("hey!", "cli-session-proactive")
     main()
 
-    assert [c for c in list_conversations(user.id) if c.is_proactive] == []
+    assert [c for c in list_conversations(user_id) if c.is_proactive] == []
+
+
+def test__a_failed_opener_is_not_counted_as_sent(
+    use_fake_llm: FakeLLMClient, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.conversation.replies as replies_module
+
+    monkeypatch.setattr(replies_module, "_RETRY_DELAY_SECONDS", 0)
+    user_id, _ = _engaged_user()
+    use_fake_llm.judge_responses[ConversationSyncResult] = ConversationSyncResult(relationship_summary="Friendly.")
+    use_fake_llm.generate_response = LLMError("down")
+
+    assert main() == 0
+
+    assert "Sent 0 proactive message" in capsys.readouterr().out
+    assert get_user_by_id(user_id).last_proactive_sent_at is None  # type: ignore[union-attr]

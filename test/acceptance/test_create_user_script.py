@@ -4,34 +4,41 @@ import sys
 
 import pytest
 
-from app.db.milestones import create_milestone
-from app.db.skills import create_skill_item
+from app.auth.security import verify_password
+from app.db.users import get_interests, get_user_by_username
 from scripts.create_user import main
-from test.factories import make_persona
+from test.factories import make_user
 
 
-def test__create_user_warns_when_no_content_exists_for_target_lang(
+def test__create_user_creates_an_account_with_default_interests(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "fra"])
+    monkeypatch.setattr(sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "fra", "--absolute-beginner"])
 
-    exit_code = main()
+    assert main() == 0
 
-    assert exit_code == 0
-    out = capsys.readouterr().out
-    assert "Note: no content yet for 'eng' -> 'fra'" in out
-    assert "generate_personas.py fra" in out
-    assert "generate_skill_items.py eng fra" in out
+    user = get_user_by_username("alice")
+    assert user is not None
+    assert verify_password("pw", user.password_hash)
+    assert user.is_absolute_beginner is True
+    assert get_interests(user.id)
+    assert "Created user 'alice'" in capsys.readouterr().out
 
 
-def test__create_user_does_not_warn_when_personas_and_items_exist(
+def test__create_user_refuses_a_duplicate_username(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    make_persona(target_lang="fra")
-    milestone = create_milestone("Greetings", "Can greet someone", "A1")
-    create_skill_item("vocab", "eng", "fra", "bonjour", milestone.id)
+    make_user(username="alice")
     monkeypatch.setattr(sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "fra"])
 
-    main()
+    assert main() == 1
+    assert "already exists" in capsys.readouterr().err
 
-    assert "Note: no content yet" not in capsys.readouterr().out
+
+def test__create_user_rejects_an_unknown_language_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "xx"])
+
+    assert main() == 1
+    assert get_user_by_username("alice") is None

@@ -2,19 +2,25 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from app.conversation.prompt import build_proactive_kickoff_message, build_system_prompt, build_turn_reminder
-from app.conversation.session_plan import LearnerProfileSummary, SessionPlan
+from app.conversation.prompt import (
+    PromptContext,
+    build_proactive_kickoff_message,
+    build_system_prompt,
+    build_turn_reminder,
+    format_elapsed,
+)
+from app.conversation.session_plan import LearnerState
 from app.db.models import EngagementTopic, Milestone, Persona, SkillItem, User
 
 
-def _user() -> User:
+def _user(native_lang: str = "fra", target_lang: str = "jpn") -> User:
     return User(
         id=1,
         username="alice",
         password_hash="x",
         display_name="Alice",
-        native_lang="eng",
-        target_lang="fra",
+        native_lang=native_lang,
+        target_lang=target_lang,
         is_absolute_beginner=False,
         email=None,
         last_proactive_sent_at=None,
@@ -22,264 +28,255 @@ def _user() -> User:
     )
 
 
-def _item(id_: int, content: str) -> SkillItem:
-    return SkillItem(
-        id=id_, type="vocab", native_lang="eng", target_lang="fra", content=content, milestone_id=1, prerequisite_ids=[]
-    )
-
-
-def _plan(**overrides: object) -> SessionPlan:
-    defaults: dict[str, object] = {
-        "user": _user(),
-        "topic": "travel",
-        "due_items": [_item(1, "bonjour")],
-        "new_items": [_item(2, "au revoir")],
-        "current_milestone": None,
-        "learner_profile": LearnerProfileSummary(
-            known_item_count=5, known_milestones={"greetings": 5}, chronic_issue_items=[]
-        ),
-        "engagement_topics": [],
-    }
-    defaults.update(overrides)
-    return SessionPlan.model_validate(defaults)
-
-
-def _engagement_topic(
-    topic: str = "half-marathon training", valence: str = "positive", note: str = "ask how it went"
-) -> EngagementTopic:
-    return EngagementTopic(
-        id=1, user_id=1, topic=topic, valence=valence, follow_up_note=note, surfaced_at=None, created_at="x"
-    )
-
-
 def _persona(**overrides: object) -> Persona:
     defaults: dict[str, object] = {
         "id": 1,
-        "target_lang": "fra",
-        "name": "Camille",
-        "origin": "Tours",
+        "target_lang": "jpn",
+        "name": "Kenji",
+        "origin": "Osaka",
         "age": 34,
-        "background": "bg",
-        "physical_description": "desc",
+        "background": "Runs a record shop.",
+        "physical_description": "tall",
         "psychological_profile": "warm",
         "social_habits": "habits",
-        "explanation_style": "metaphors",
+        "explanation_style": "stories",
         "teaching_philosophy": "patient",
-        "correction_style": "gentle",
-        "preferred_medium": "storytelling",
-        "vocabulary_strictness": "strict",
-        "cultural_depth": "light",
-        "timezone": "UTC",
-        "daily_routine": "N/A",
+        "correction_style": "playful teasing",
+        "preferred_medium": "old songs",
+        "vocabulary_strictness": "loose",
+        "cultural_depth": "deep",
+        "timezone": "Asia/Tokyo",
+        "daily_routine": "Opens the shop at ten.",
         "free_hours": list(range(24)),
         "is_beginner_teacher": False,
-        "interests": ["cooking"],
+        "interests": ["music"],
     }
     defaults.update(overrides)
     return Persona.model_validate(defaults)
 
 
-def test__build_system_prompt_includes_guardrails_and_persona_voice() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
-
-    assert "excuse yourself" in prompt
-    assert "Camille" in prompt
-    assert "metaphors" in prompt
-    assert "gentle" in prompt
-
-
-def test__build_system_prompt_does_not_hardcode_vocabulary_strictness() -> None:
-    """Regression test: the session-plan fragment used to hardcode 'stay within vocabulary
-    they'd plausibly know' for every persona, which fought a loose persona's own strictness
-    setting. That line should be gone - strictness comes only from the persona field."""
-    prompt = build_system_prompt(_plan(), _persona(vocabulary_strictness="loose"), ("cooking", True), "", None)
-
-    assert "stay within vocabulary" not in prompt
-    assert "loose" in prompt
-
-
-def test__build_system_prompt_genuine_shared_interest_framing() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
-
-    assert "both happen to be into cooking" in prompt
-
-
-def test__build_system_prompt_fallback_shared_interest_framing() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("chess", False), "", None)
-
-    assert "recently found yourself curious about chess" in prompt
-
-
-def test__build_system_prompt_omits_relationship_fragment_when_empty() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
-
-    assert "What you remember about this person" not in prompt
-
-
-def test__build_system_prompt_includes_relationship_fragment_when_present() -> None:
-    prompt = build_system_prompt(
-        _plan(), _persona(), ("cooking", True), "she is a software engineer who runs trails", None
+def _item(id_: int, target_form: str, notes: str) -> SkillItem:
+    return SkillItem(
+        id=id_,
+        type="vocab",
+        native_lang="fra",
+        target_lang="jpn",
+        milestone_id=1,
+        target_form=target_form,
+        notes=notes,
+        prerequisite_ids=[],
     )
 
-    assert "she is a software engineer who runs trails" in prompt
+
+def _learner(**overrides: object) -> LearnerState:
+    defaults: dict[str, object] = {
+        "level": "A1",
+        "chronic_issue_items": [],
+        "curriculum_complete": False,
+    }
+    defaults.update(overrides)
+    return LearnerState.model_validate(defaults)
 
 
-def test__build_system_prompt_includes_onboarding_clause_only_for_beginner_teacher() -> None:
-    regular = build_system_prompt(_plan(), _persona(is_beginner_teacher=False), ("cooking", True), "", None)
-    teacher = build_system_prompt(_plan(), _persona(is_beginner_teacher=True), ("cooking", True), "", None)
+def _context(**overrides: object) -> PromptContext:
+    defaults: dict[str, object] = {
+        "user": _user(),
+        "persona": _persona(),
+        "learner": _learner(),
+        "topic": "food",
+        "new_items": [_item(1, "もういちど いってください", "please say it again")],
+        "review_items": [_item(2, "すみません", "excuse me; gets attention")],
+        "goals": [],
+        "engagement_topics": [],
+        "shared_interest": ("music", True),
+        "relationship_summary": "",
+        "time_since_last_contact": None,
+    }
+    defaults.update(overrides)
+    return PromptContext.model_validate(defaults)
 
-    assert "very first exposure" not in regular
-    assert "very first exposure" in teacher
+
+def test__regular_persona_must_write_only_in_the_target_language() -> None:
+    prompt = build_system_prompt(_context())
+
+    assert "only in Japanese" in prompt
+    assert "Stay in Japanese even when they write in French" in prompt
+    assert "never explain how Japanese works" in prompt
+    assert "switch to French" not in prompt
 
 
-def test__build_system_prompt_includes_session_plan_facts() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
+def test__prompt_names_languages_in_words_not_codes() -> None:
+    prompt = build_system_prompt(_context())
 
-    assert "bonjour" in prompt
-    assert "au revoir" in prompt
-    assert "travel" in prompt
+    assert "jpn" not in prompt
+    assert "fra" not in prompt
 
 
-def test__build_system_prompt_sections_are_labeled_and_session_focus_comes_last() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "remembered fact", None)
+def test__regular_persona_is_pitched_at_the_learners_level() -> None:
+    prompt = build_system_prompt(_context(learner=_learner(level="A2")))
 
-    sections = [
-        "## Ground rules",
-        "## Who you are",
-        "## What you remember about this person",
-        "## Right now",
-        "## This session's focus",
+    assert "CEFR A2" in prompt
+
+
+def test__regular_persona_models_target_expressions_and_keeps_notes_private() -> None:
+    prompt = build_system_prompt(_context())
+
+    assert "- もういちど いってください  (please say it again)" in prompt
+    assert "- すみません  (excuse me; gets attention)" in prompt
+    assert "never say them or explain the expressions" in prompt
+
+
+def test__beginner_teacher_may_explain_in_the_native_language() -> None:
+    prompt = build_system_prompt(_context(persona=_persona(is_beginner_teacher=True)))
+
+    assert "switch to French whenever they need an explanation" in prompt
+    assert "Teach these, one at a time" in prompt
+    assert "only in Japanese" not in prompt
+
+
+def test__corrections_follow_the_personas_style_in_the_target_language() -> None:
+    prompt = build_system_prompt(_context())
+
+    assert "(playful teasing) - but in Japanese" in prompt
+
+
+def test__focus_section_comes_last() -> None:
+    prompt = build_system_prompt(_context(relationship_summary="She likes jazz."))
+
+    sections = ["## Who you are", "## Language", "## Ground rules", "## What you remember", "## Right now"]
+    positions = [prompt.index(section) for section in sections]
+    assert positions == sorted(positions)
+    assert prompt.rindex("## ") == prompt.index("## This conversation")
+
+
+def test__memory_section_only_when_there_is_a_memory() -> None:
+    assert "## What you remember" not in build_system_prompt(_context())
+    assert "She likes jazz." in build_system_prompt(_context(relationship_summary="She likes jazz."))
+
+
+def test__shared_interest_framing_depends_on_whether_it_is_genuine() -> None:
+    assert "are both into music" in build_system_prompt(_context(shared_interest=("music", True)))
+    assert "recently gotten curious about chess" in build_system_prompt(_context(shared_interest=("chess", False)))
+
+
+def test__first_contact_and_elapsed_time_are_stated() -> None:
+    assert "never talked with them before" in build_system_prompt(_context())
+    assert "3 days ago" in build_system_prompt(_context(time_since_last_contact=timedelta(days=3)))
+
+
+def test__no_expressions_and_complete_curriculum_says_so() -> None:
+    prompt = build_system_prompt(_context(new_items=[], review_items=[], learner=_learner(curriculum_complete=True)))
+
+    assert "covered everything this app teaches" in prompt
+    assert "Expressions to use yourself" not in prompt
+
+
+def test__chronic_items_get_natural_openings() -> None:
+    chronic = [_item(3, "ありがとう", "thanks")]
+
+    prompt = build_system_prompt(_context(learner=_learner(chronic_issue_items=chronic)))
+
+    assert "keep tripping over these" in prompt
+    assert "- ありがとう  (thanks)" in prompt
+
+
+def test__engagement_topics_are_framed_by_valence() -> None:
+    topics = [
+        EngagementTopic(
+            id=1,
+            user_id=1,
+            topic="marathon",
+            valence="positive",
+            follow_up_note="ask about the race",
+            surfaced_at=None,
+            created_at="x",
+        ),
+        EngagementTopic(
+            id=2,
+            user_id=1,
+            topic="layoffs",
+            valence="negative",
+            follow_up_note="ask how work is",
+            surfaced_at=None,
+            created_at="x",
+        ),
     ]
-    positions = [prompt.index(s) for s in sections]
-    assert positions == sorted(positions)  # each section appears, in that order
-    assert positions[-1] == max(positions)  # session focus is the last section, closest to the user's turn
+
+    prompt = build_system_prompt(_context(engagement_topics=topics))
+
+    assert "marathon: they lit up talking about this before - ask about the race" in prompt
+    assert "layoffs: this was hard for them to talk about - don't raise it directly" in prompt
 
 
-def test__build_system_prompt_mentions_never_met_before_when_no_prior_contact() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
-
-    assert "never talked with them before" in prompt
-
-
-def test__build_system_prompt_mentions_elapsed_time_since_last_contact() -> None:
-
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", timedelta(days=3))
-
-    assert "3 days ago" in prompt
-
-
-def test__build_system_prompt_includes_daily_routine() -> None:
-    persona = _persona(daily_routine="wakes at dawn, sleeps by 9pm")
-    prompt = build_system_prompt(_plan(), persona, ("cooking", True), "", None)
-
-    assert "wakes at dawn, sleeps by 9pm" in prompt
-
-
-def test__build_turn_reminder_names_persona_and_correction_style() -> None:
-    reminder = build_turn_reminder(
-        _persona(name="Camille", correction_style="gentle"), pending_items=[], time_since_last_message=None
+def _reminder(
+    persona: Persona | None = None,
+    to_show: list[SkillItem] | None = None,
+    to_practice: list[SkillItem] | None = None,
+    gap: timedelta | None = None,
+) -> str:
+    return build_turn_reminder(
+        persona or _persona(),
+        _user(),
+        "A1",
+        to_show=to_show or [],
+        to_practice=to_practice or [],
+        time_since_last_message=gap,
     )
 
-    assert "Camille" in reminder
-    assert "gentle" in reminder
-    assert "none" in reminder  # no pending items
+
+def test__turn_reminder_restates_the_language_rule() -> None:
+    reminder = _reminder()
+
+    assert "Write only in Japanese, at CEFR A1: no French" in reminder
+    assert "Kenji" in reminder
+    assert "Never mention this note" in reminder
 
 
-def test__build_turn_reminder_lists_still_pending_items() -> None:
-    reminder = build_turn_reminder(_persona(), pending_items=[_item(1, "bonjour")], time_since_last_message=None)
+def test__turn_reminder_carries_items_still_to_show_with_their_private_notes() -> None:
+    reminder = _reminder(to_show=[_item(1, "すみません", "excuse me")])
 
-    assert "bonjour" in reminder
-
-
-def test__build_turn_reminder_mentions_gap_when_time_has_passed() -> None:
-
-    reminder = build_turn_reminder(_persona(), pending_items=[], time_since_last_message=timedelta(hours=2))
-
-    assert "2 hours ago" in reminder
+    assert "work in when they fit naturally, one at a time" in reminder
+    assert "すみません (excuse me)" in reminder
+    assert "never say or explain them" in reminder
 
 
-def test__build_turn_reminder_omits_gap_clause_within_the_same_exchange() -> None:
-    reminder = build_turn_reminder(_persona(), pending_items=[], time_since_last_message=None)
+def test__turn_reminder_asks_for_openings_to_practice_items_already_shown() -> None:
+    reminder = _reminder(to_practice=[_item(1, "すみません", "excuse me")])
 
-    assert "since their last message" not in reminder
-
-
-def test__build_proactive_kickoff_message_instructs_breaking_the_ice() -> None:
-    message = build_proactive_kickoff_message()
-
-    assert "reaching out first" in message
-    assert "break the ice" in message
+    assert "seen these but not used them yet - leave natural openings for them to: すみません." in reminder
+    assert "excuse me" not in reminder
 
 
-def test__build_system_prompt_dual_motivation_and_script_matching_in_guardrails() -> None:
-    prompt = build_system_prompt(_plan(), _persona(), ("cooking", True), "", None)
+def test__turn_reminder_lets_the_teacher_explain_and_teach_the_next_items() -> None:
+    reminder = _reminder(persona=_persona(is_beginner_teacher=True), to_show=[_item(1, "すみません", "excuse me")])
 
-    assert "something slightly new to learn" in prompt
-    assert "match the script to their level" in prompt
-
-
-def test__build_system_prompt_mentions_current_milestone_when_set() -> None:
-    milestone = Milestone(id=1, name="Greetings", description="Can greet someone", cefr_level="A1", prerequisite_ids=[])
-
-    prompt = build_system_prompt(_plan(current_milestone=milestone), _persona(), ("cooking", True), "", None)
-
-    assert "Greetings" in prompt
-    assert "Can greet someone" in prompt
+    assert "switch to French only to explain" in reminder
+    assert "Next to teach, one at a time" in reminder
 
 
-def test__build_system_prompt_omits_milestone_line_when_none() -> None:
-    prompt = build_system_prompt(_plan(current_milestone=None), _persona(), ("cooking", True), "", None)
-
-    assert "helping them with" not in prompt
-
-
-def test__build_system_prompt_includes_advanced_clause_when_frontier_exhausted() -> None:
-    prompt = build_system_prompt(_plan(current_milestone=None, new_items=[]), _persona(), ("cooking", True), "", None)
-
-    assert "nothing scripted left to introduce" in prompt
+def test__turn_reminder_mentions_only_notable_gaps() -> None:
+    assert "after the previous one" not in _reminder(gap=timedelta(minutes=5))
+    assert "2 hours after" in _reminder(gap=timedelta(hours=2))
 
 
-def test__build_system_prompt_omits_advanced_clause_when_new_items_remain() -> None:
-    prompt = build_system_prompt(_plan(current_milestone=None), _persona(), ("cooking", True), "", None)
+def test__milestone_goal_is_named_so_the_persona_can_create_a_need_for_it() -> None:
+    goal = Milestone(
+        id=1, name="Keeping a Conversation Going", description="Can ask someone to repeat.", cefr_level="A1",
+        prerequisite_ids=[],
+    )  # fmt: skip
 
-    assert "nothing scripted left to introduce" not in prompt
+    prompt = build_system_prompt(_context(goals=[goal]))
 
-
-def test__build_system_prompt_omits_advanced_clause_when_milestone_in_progress() -> None:
-    milestone = Milestone(id=1, name="Greetings", description="Can greet someone", cefr_level="A1", prerequisite_ids=[])
-    prompt = build_system_prompt(
-        _plan(current_milestone=milestone, new_items=[]), _persona(), ("cooking", True), "", None
-    )
-
-    assert "nothing scripted left to introduce" not in prompt
+    assert "working toward: Keeping a Conversation Going (Can ask someone to repeat.)" in prompt
+    assert "create a natural moment where they'd need exactly that" in prompt
 
 
-def test__build_system_prompt_omits_engagement_fragment_when_no_topics() -> None:
-    prompt = build_system_prompt(_plan(engagement_topics=[]), _persona(), ("cooking", True), "", None)
-
-    assert "Worth bringing up again" not in prompt
-
-
-def test__build_system_prompt_positive_engagement_topic_invites_a_direct_follow_up() -> None:
-    topic = _engagement_topic(valence="positive", note="ask how the race went")
-    prompt = build_system_prompt(_plan(engagement_topics=[topic]), _persona(), ("cooking", True), "", None)
-
-    assert "Worth bringing up again" in prompt
-    assert "half-marathon training" in prompt
-    assert "ask how the race went" in prompt
-    assert "don't bring it up directly" not in prompt
+def test__format_elapsed_buckets() -> None:
+    assert format_elapsed(timedelta(seconds=30)) == "just now"
+    assert format_elapsed(timedelta(minutes=5)) == "5 minutes ago"
+    assert format_elapsed(timedelta(hours=1)) == "1 hour ago"
+    assert format_elapsed(timedelta(days=2)) == "2 days ago"
 
 
-def test__build_system_prompt_negative_engagement_topic_only_suggests_an_oblique_opening() -> None:
-    topic = _engagement_topic(valence="negative", note="ask how work has been lately")
-    prompt = build_system_prompt(_plan(engagement_topics=[topic]), _persona(), ("cooking", True), "", None)
-
-    assert "don't bring it up directly" in prompt
-    assert "ask how work has been lately" in prompt
-
-
-def test__build_system_prompt_session_focus_still_comes_last_with_engagement_topics_present() -> None:
-    topic = _engagement_topic()
-    prompt = build_system_prompt(_plan(engagement_topics=[topic]), _persona(), ("cooking", True), "", None)
-
-    assert prompt.index("Worth bringing up again") < prompt.index("This session's focus")
+def test__proactive_kickoff_asks_the_persona_to_break_the_ice() -> None:
+    assert "Break the ice yourself" in build_proactive_kickoff_message()

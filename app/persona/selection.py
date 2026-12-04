@@ -27,7 +27,7 @@ def select_persona(user: User) -> Persona:
 
     roster = list_personas(user.target_lang)
     if not roster:
-        raise ValueError(f"no personas exist for target_lang={user.target_lang!r} - run generate_personas.py first")
+        raise LookupError(f"no personas exist yet for target_lang={user.target_lang!r}")
 
     most_recent_id = get_most_recent_persona_id(user.id)
     candidates = [p for p in roster if p.id != most_recent_id] or roster

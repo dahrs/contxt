@@ -1,3 +1,6 @@
+-- Full current schema, applied as-is to a brand-new database. An existing database is brought up
+-- to date by the numbered migrations in app/db/connection.py instead (PRAGMA user_version).
+
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE,
@@ -18,9 +21,8 @@ CREATE TABLE IF NOT EXISTS interests (
     PRIMARY KEY (user_id, topic)
 );
 
--- Language-independent sequence of communicative milestones (classroom language, greetings,
--- basic transactional interactions, ...) - skill_items belong to one, and the milestone DAG
--- gates which items are even reachable, one level above skill_item_prerequisites' own DAG.
+-- Language-independent sequence of communicative milestones; skill_items deliver each one per
+-- language pair, and the milestone DAG gates which items are reachable.
 CREATE TABLE IF NOT EXISTS milestones (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -34,13 +36,17 @@ CREATE TABLE IF NOT EXISTS milestone_prerequisites (
     PRIMARY KEY (milestone_id, prerequisite_id)
 );
 
+-- target_form is only ever target-language text (what a persona models in conversation); notes is
+-- English guidance for the model (meaning, usage, the trap for this native language) - never shown
+-- to the learner, and never something a persona should recite.
 CREATE TABLE IF NOT EXISTS skill_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     type TEXT NOT NULL CHECK (type IN ('vocab', 'grammar', 'syntax', 'phonetic', 'register')),
     native_lang TEXT NOT NULL,
     target_lang TEXT NOT NULL,
-    content TEXT NOT NULL,
-    milestone_id INTEGER NOT NULL REFERENCES milestones(id)
+    milestone_id INTEGER NOT NULL REFERENCES milestones(id),
+    target_form TEXT NOT NULL,
+    notes TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS skill_item_prerequisites (
@@ -49,8 +55,6 @@ CREATE TABLE IF NOT EXISTS skill_item_prerequisites (
     PRIMARY KEY (item_id, prerequisite_id)
 );
 
--- psychological_profile/explanation_style/teaching_philosophy/social_habits are free-text -
--- generated prose, not structured fields, since they're fed straight into a prompt fragment.
 CREATE TABLE IF NOT EXISTS personas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target_lang TEXT NOT NULL,
@@ -79,9 +83,8 @@ CREATE TABLE IF NOT EXISTS persona_interests (
     PRIMARY KEY (persona_id, topic)
 );
 
--- One running relationship summary per (user, persona) pair, covering every conversation the
--- user has had with that persona - not leaked to other personas. last_summarized_message_id is
--- the high-water mark of messages already folded in, so a later catch-up only summarizes new ones.
+-- One running relationship summary per (user, persona) pair; last_summarized_message_id is the
+-- high-water mark of messages already folded in.
 CREATE TABLE IF NOT EXISTS persona_user_memory (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
@@ -91,9 +94,7 @@ CREATE TABLE IF NOT EXISTS persona_user_memory (
     PRIMARY KEY (user_id, persona_id)
 );
 
--- fsrs_card_json is the serialized form of an fsrs.Card (see fsrs.Card.to_json/from_json) -
--- the library owns that shape, so we store it opaquely rather than re-deriving its fields here.
--- due_at/reps/lapses are pulled out as real columns because they're queried directly.
+-- fsrs_card_json is an opaque fsrs.Card; due_at/reps/lapses are copied out because they're queried.
 CREATE TABLE IF NOT EXISTS user_item_state (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     item_id INTEGER NOT NULL REFERENCES skill_items(id) ON DELETE CASCADE,
@@ -105,8 +106,10 @@ CREATE TABLE IF NOT EXISTS user_item_state (
     PRIMARY KEY (user_id, item_id)
 );
 
--- claude_session_id is the claude CLI's own session UUID for this conversation (set after the
--- first reply), so later turns can `--resume` it instead of resending the full transcript.
+-- A conversation's topic and engagement topics are fixed when it opens; its target items start from
+-- the opening brief and grow as earlier ones get covered (conversation/replies.py). Replies
+-- are produced by a background job: reply_status is 'pending' while one is queued or running, and
+-- answered_through_message_id is the newest user message the persona has already replied to.
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -114,7 +117,11 @@ CREATE TABLE IF NOT EXISTS conversations (
     topic TEXT NOT NULL,
     claude_session_id TEXT,
     target_item_ids_json TEXT NOT NULL,
+    engagement_topic_ids_json TEXT NOT NULL DEFAULT '[]',
     is_proactive INTEGER NOT NULL DEFAULT 0,
+    reply_status TEXT NOT NULL DEFAULT 'idle' CHECK (reply_status IN ('idle', 'pending', 'failed')),
+    reply_error TEXT,
+    answered_through_message_id INTEGER NOT NULL DEFAULT 0,
     started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -133,13 +140,15 @@ CREATE TABLE IF NOT EXISTS message_item_events (
     outcome TEXT NOT NULL CHECK (outcome IN ('correct', 'hesitant', 'incorrect', 'avoided'))
 );
 
--- Topics the user showed noticeably more engagement with during a conversation - positive
--- (genuinely enjoyed, proud of, excited about) or negative (stressful/upsetting to discuss) -
--- worth a persona deliberately reopening later. Distinct from `interests` (a flat weight used only
--- to pick a session's headline topic): this is concrete enough to drive how a follow-up should be
--- framed, not just whether one happens. `surfaced_at` is set once it's been handed to a session
--- prompt - best-effort (there's no signal confirming the persona actually worked it in), same
--- "offer once, then let it go" treatment session_plan already gives due/new skill items.
+-- Target items a persona's message actually used - what "introduced" means for a new item.
+CREATE TABLE IF NOT EXISTS message_item_exposures (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES skill_items(id) ON DELETE CASCADE,
+    PRIMARY KEY (message_id, item_id)
+);
+
+-- Subjects the user engaged with noticeably more than usual, worth a persona reopening later.
+-- surfaced_at is set once a conversation's brief has picked it up ("offer once").
 CREATE TABLE IF NOT EXISTS engagement_topics (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -150,6 +159,17 @@ CREATE TABLE IF NOT EXISTS engagement_topics (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- In-flight (or just-failed) on-demand content generation, keyed e.g. 'personas:jpn' or
+-- 'skill_items:fra:jpn:3'. The generated rows themselves are the lasting "done" signal.
+CREATE TABLE IF NOT EXISTS generation_jobs (
+    key TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('running', 'failed')),
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_items_pair ON skill_items (native_lang, target_lang, milestone_id);
 CREATE INDEX IF NOT EXISTS idx_user_item_state_due ON user_item_state (user_id, due_at);
-CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages (conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations (user_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages (conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_engagement_topics_unsurfaced ON engagement_topics (user_id, surfaced_at);

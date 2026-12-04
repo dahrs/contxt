@@ -1,78 +1,194 @@
 from __future__ import annotations
 
-import pytest
-
-import app.conversation.signals as signals_module
-from app.conversation.signals import ItemOutcomeEntry, apply_outcomes, extract_outcomes
-from app.db.models import SkillItem, UserItemState
-from app.srs.scheduler import introduce
+from app.conversation.signals import (
+    ItemOutcomeEntry,
+    SpeakerCheck,
+    TurnAssessment,
+    TurnJudgement,
+    appears_in,
+    apply_outcomes,
+    assess_turn,
+    record_exposures,
+)
+from app.db.conversations import add_message, create_conversation, get_judged_item_ids, get_shown_item_ids
+from app.db.memory import get_state
+from app.db.models import SkillItem, User
+from app.llm.client import LLMError
 from test.conftest import FakeLLMClient
+from test.factories import make_item, make_milestone, make_persona, make_user
 
 
-def _item(id_: int) -> SkillItem:
-    return SkillItem(
-        id=id_,
-        type="vocab",
-        native_lang="eng",
-        target_lang="fra",
-        content=f"item-{id_}",
-        milestone_id=1,
-        prerequisite_ids=[],
+def _assess(
+    llm: FakeLLMClient,
+    user: User,
+    *,
+    unshown: list[SkillItem] | None = None,
+    unjudged: list[SkillItem] | None = None,
+    previous_message: str | None = "Salut !",
+    message: str = "bonjour",
+    level: str = "A1",
+) -> TurnAssessment:
+    return assess_turn(
+        llm,
+        user,
+        level,
+        unshown=unshown or [],
+        unjudged=unjudged or [],
+        previous_message=previous_message,
+        message=message,
     )
 
 
-def test__extract_outcomes_skips_llm_call_when_no_target_items(fake_llm: FakeLLMClient) -> None:
-    outcomes = extract_outcomes(fake_llm, target_items=[], user_message="bonjour")
-
-    assert outcomes == []
+def test__assess_turn_skips_the_llm_when_there_is_nothing_to_look_for(fake_llm: FakeLLMClient) -> None:
+    assert _assess(fake_llm, make_user()) == TurnAssessment()
     assert fake_llm.judge_calls == []
 
 
-def test__extract_outcomes_parses_valid_judge_response(fake_llm: FakeLLMClient) -> None:
-    fake_llm.judge_response = '{"outcomes": [{"item_id": 1, "outcome": "correct"}]}'
+def test__assess_turn_counts_a_verbatim_use_as_shown_without_asking_the_judge(fake_llm: FakeLLMClient) -> None:
+    item = make_item(make_milestone(), "ça va")
 
-    outcomes = extract_outcomes(fake_llm, target_items=[_item(1)], user_message="bonjour")
+    assessment = _assess(fake_llm, make_user(), unshown=[item], previous_message="Salut, ÇA VA ?")
 
-    assert len(outcomes) == 1
-    assert outcomes[0].item_id == 1
-    assert outcomes[0].outcome == "correct"
-
-
-def test__extract_outcomes_returns_empty_on_unparseable_judge_response(fake_llm: FakeLLMClient) -> None:
-    fake_llm.judge_response = "not json at all"
-
-    outcomes = extract_outcomes(fake_llm, target_items=[_item(1)], user_message="bonjour")
-
-    assert outcomes == []
+    assert assessment.shown_item_ids == [item.id]
+    assert fake_llm.judge_calls == []
 
 
-def test__apply_outcomes_introduces_a_never_seen_item(monkeypatch: pytest.MonkeyPatch) -> None:
-    recorded_events: list[tuple[int, int, str]] = []
-    upserted: list[UserItemState] = []
-    monkeypatch.setattr(signals_module, "get_state", lambda user_id, item_id: None)
-    monkeypatch.setattr(signals_module, "upsert_state", lambda state: upserted.append(state))
-    monkeypatch.setattr(
-        signals_module,
-        "add_item_event",
-        lambda message_id, item_id, outcome: recorded_events.append((message_id, item_id, outcome)),
+def test__assess_turn_asks_the_judge_about_patterns_and_learner_use(fake_llm: FakeLLMClient) -> None:
+    milestone = make_milestone()
+    pattern = make_item(milestone, "je voudrais un café", "polite request with voudrais", item_type="grammar")
+    used = make_item(milestone, "bonjour")
+    fake_llm.judge_responses[TurnJudgement] = TurnJudgement(
+        speaker_checks=[SpeakerCheck(item_id=pattern.id, used=True)],
+        outcomes=[ItemOutcomeEntry(item_id=used.id, outcome="correct")],
     )
 
-    apply_outcomes(user_id=1, message_id=10, outcomes=[ItemOutcomeEntry(item_id=5, outcome="correct")])
+    assessment = _assess(
+        fake_llm, make_user(), unshown=[pattern], unjudged=[used], previous_message="Je voudrais un thé, et toi ?"
+    )
 
-    assert recorded_events == [(10, 5, "correct")]
-    assert len(upserted) == 1
-    assert upserted[0].reps == 1
-    assert upserted[0].lapses == 0
+    assert assessment.shown_item_ids == [pattern.id]
+    assert assessment.outcomes == [ItemOutcomeEntry(item_id=used.id, outcome="correct")]
 
 
-def test__apply_outcomes_avoided_outcome_counts_as_a_lapse(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A real fsrs_card_json (from introduce()), not a placeholder - review() needs to deserialize it.
-    existing = introduce(1, 5)
-    upserted: list[UserItemState] = []
-    monkeypatch.setattr(signals_module, "get_state", lambda user_id, item_id: existing)
-    monkeypatch.setattr(signals_module, "upsert_state", lambda state: upserted.append(state))
-    monkeypatch.setattr(signals_module, "add_item_event", lambda message_id, item_id, outcome: None)
+def test__assess_turn_gives_the_judge_both_lists_notes_and_both_messages(fake_llm: FakeLLMClient) -> None:
+    milestone = make_milestone()
+    to_spot, to_judge = make_item(milestone, "à plus", "see you, casual"), make_item(milestone, "bonjour", "hello")
 
-    apply_outcomes(user_id=1, message_id=10, outcomes=[ItemOutcomeEntry(item_id=5, outcome="avoided")])
+    _assess(
+        fake_llm,
+        make_user(),
+        unshown=[to_spot],
+        unjudged=[to_judge],
+        previous_message="Salut, ça va ?",
+        message="bonjour !",
+        level="A2",
+    )
 
-    assert upserted[0].lapses == 1
+    system_prompt, user_prompt = fake_llm.judge_calls_for(TurnJudgement)[0]
+    assert "French" in system_prompt and "English speaker" in system_prompt and "A2" in system_prompt
+    speaker_list, learner_list = user_prompt.split("Second list")
+    assert f"id {to_spot.id}: à plus  (see you, casual)" in speaker_list
+    assert f"id {to_judge.id}: bonjour  (hello)" in learner_list
+    assert "Salut, ça va ?" in user_prompt and "bonjour !" in user_prompt
+
+
+def test__assess_turn_drops_ids_outside_each_list_negative_checks_and_duplicates(fake_llm: FakeLLMClient) -> None:
+    milestone = make_milestone()
+    spotted, missed, judged = (
+        make_item(milestone, "à plus"),
+        make_item(milestone, "à demain"),
+        make_item(milestone, "x"),
+    )
+    fake_llm.judge_responses[TurnJudgement] = TurnJudgement(
+        speaker_checks=[
+            SpeakerCheck(item_id=spotted.id, used=True),
+            SpeakerCheck(item_id=missed.id, used=False),
+            SpeakerCheck(item_id=judged.id, used=True),
+            SpeakerCheck(item_id=9999, used=True),
+        ],
+        outcomes=[
+            ItemOutcomeEntry(item_id=judged.id, outcome="correct"),
+            ItemOutcomeEntry(item_id=judged.id, outcome="incorrect"),
+            ItemOutcomeEntry(item_id=spotted.id, outcome="correct"),
+        ],
+    )
+
+    assessment = _assess(fake_llm, make_user(), unshown=[spotted, missed], unjudged=[judged])
+
+    assert assessment.shown_item_ids == [spotted.id]
+    assert assessment.outcomes == [ItemOutcomeEntry(item_id=judged.id, outcome="correct")]
+
+
+def test__assess_turn_keeps_only_verbatim_matches_when_the_judge_fails(fake_llm: FakeLLMClient) -> None:
+    milestone = make_milestone()
+    literal, other = make_item(milestone, "salut"), make_item(milestone, "à plus")
+    fake_llm.judge_responses[TurnJudgement] = LLMError("timed out")
+
+    assessment = _assess(fake_llm, make_user(), unshown=[literal, other], unjudged=[other])
+
+    assert assessment == TurnAssessment(shown_item_ids=[literal.id])
+
+
+def test__appears_in_ignores_spacing_and_punctuation_in_unspaced_scripts() -> None:
+    assert appears_in("すみません、もう一度お願いします", "すみません、もう一度 お願いします。しごとは?")
+    assert not appears_in("ゆっくり話してください", "ゆっくり書きますね")
+
+
+def test__appears_in_matches_whole_words_in_spaced_scripts() -> None:
+    assert appears_in("merci", "Merci beaucoup !")
+    assert not appears_in("si", "moi aussi")
+    assert not appears_in("bonjour", "bonjours")
+
+
+def _conversation_id(user_id: int) -> int:
+    return create_conversation(user_id, make_persona().id, "travel", []).id
+
+
+def test__record_exposures_marks_the_items_shown_and_introduces_them_once() -> None:
+    user = make_user()
+    milestone = make_milestone()
+    seen_before, new = make_item(milestone, "a"), make_item(milestone, "b")
+    conversation_id = _conversation_id(user.id)
+    used = add_message(conversation_id, "user", "a")
+    apply_outcomes(user.id, used.id, [ItemOutcomeEntry(item_id=seen_before.id, outcome="correct")])
+
+    record_exposures(user.id, add_message(conversation_id, "assistant", "a b").id, [seen_before, new])
+
+    assert get_shown_item_ids(conversation_id) == {seen_before.id, new.id}
+    assert get_state(user.id, seen_before.id).reps == 1  # type: ignore[union-attr]  # progress untouched
+    new_state = get_state(user.id, new.id)
+    assert new_state is not None and new_state.reps == 0
+
+
+def test__apply_outcomes_records_the_event_and_reviews_a_never_seen_item() -> None:
+    user = make_user()
+    item = make_item(make_milestone())
+    conversation_id = _conversation_id(user.id)
+    message = add_message(conversation_id, "user", "bonjour")
+
+    apply_outcomes(user.id, message.id, [ItemOutcomeEntry(item_id=item.id, outcome="correct")])
+
+    state = get_state(user.id, item.id)
+    assert state is not None
+    assert (state.reps, state.lapses) == (1, 0)
+    assert get_judged_item_ids(conversation_id) == {item.id}
+
+
+def test__apply_outcomes_counts_incorrect_and_avoided_as_lapses() -> None:
+    user = make_user()
+    milestone = make_milestone()
+    wrong, dodged, shaky = make_item(milestone, "a"), make_item(milestone, "b"), make_item(milestone, "c")
+
+    apply_outcomes(
+        user.id,
+        add_message(_conversation_id(user.id), "user", "...").id,
+        [
+            ItemOutcomeEntry(item_id=wrong.id, outcome="incorrect"),
+            ItemOutcomeEntry(item_id=dodged.id, outcome="avoided"),
+            ItemOutcomeEntry(item_id=shaky.id, outcome="hesitant"),
+        ],
+    )
+
+    assert get_state(user.id, wrong.id).lapses == 1  # type: ignore[union-attr]
+    assert get_state(user.id, dodged.id).lapses == 1  # type: ignore[union-attr]
+    assert get_state(user.id, shaky.id).lapses == 0  # type: ignore[union-attr]

@@ -1,105 +1,91 @@
 from __future__ import annotations
 
 import json
-import re
 import subprocess
-from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.config import settings
-from app.logging import get_logger
+from app.llm.client import Effort, LLMError, ResponseT
 
-log = get_logger(__name__)
-
-_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n(.*)\n```\s*$", re.DOTALL)
-
-
-class ClaudeCliError(Exception):
-    """Raised when the `claude` CLI subprocess fails or returns an unusable result."""
+# No tools at all: a chat user must never be able to steer a persona into reading files (the repo
+# holds .env), and the built-in tool definitions would otherwise add ~26k input tokens to every call.
+_ISOLATION_ARGS = ["--tools", "", "--restricted", "--strict-mcp-config"]
 
 
-def _strip_code_fence(text: str) -> str:
-    """The model sometimes wraps JSON asked for in `judge()` in a markdown code fence
-    even when told to respond with JSON only - unwrap it if present."""
-    match = _CODE_FENCE_RE.match(text.strip())
-    return match.group(1) if match else text
+class ClaudeCliError(LLMError):
+    """The `claude` CLI subprocess failed or returned an unusable result."""
 
 
-@dataclass
-class _CliResult:
-    text: str
-    session_id: str
-
-
-def _run(prompt: str, *, system_prompt: str | None, resume_session_id: str | None, timeout_seconds: int) -> _CliResult:
-    args = [
+def _run(args: list[str], stdin_text: str, timeout_seconds: int) -> dict[str, Any]:
+    """Runs `claude -p` with the prompt on stdin (keeps long prompts out of argv) and returns its JSON result."""
+    command = [
         settings.claude_cli_path,
         "-p",
-        prompt,
         "--output-format",
         "json",
         "--model",
         settings.claude_model,
-        "--restricted",
-        "--strict-mcp-config",
+        *_ISOLATION_ARGS,
+        *args,
     ]
-    if resume_session_id is not None:
-        args += ["--resume", resume_session_id]
-    elif system_prompt is not None:
-        args += ["--system-prompt", system_prompt]
-
     try:
         completed = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            timeout=timeout_seconds,
-            check=False,
+            command, input=stdin_text, capture_output=True, text=True, timeout=timeout_seconds, check=False
         )
     except subprocess.TimeoutExpired as exc:
-        log.exception("claude CLI call timed out after %s seconds", timeout_seconds)
-        raise ClaudeCliError("claude CLI call timed out") from exc
-
-    if completed.returncode != 0:
-        log.error("claude CLI exited with status %s: %s", completed.returncode, completed.stderr)
-        raise ClaudeCliError(f"claude CLI exited with status {completed.returncode}: {completed.stderr}")
+        raise ClaudeCliError(f"claude CLI call timed out after {timeout_seconds}s") from exc
+    except OSError as exc:
+        raise ClaudeCliError(f"could not run the claude CLI at {settings.claude_cli_path!r}: {exc}") from exc
 
     try:
         payload: dict[str, Any] = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
-        log.exception("claude CLI returned non-JSON output: %r", completed.stdout)
-        raise ClaudeCliError("claude CLI returned unparseable output") from exc
-
-    if payload.get("is_error"):
-        log.error("claude CLI reported an error result: %s", payload)
-        raise ClaudeCliError(f"claude CLI reported an error: {payload.get('result')!r}")
-
-    result_text = payload.get("result")
-    session_id = payload.get("session_id")
-    if not isinstance(result_text, str) or not isinstance(session_id, str):
-        raise ClaudeCliError(f"unexpected claude CLI JSON shape: {payload}")
-
-    return _CliResult(text=result_text, session_id=session_id)
+        raise ClaudeCliError(
+            f"claude CLI exited {completed.returncode} without a JSON result; "
+            f"stdout={completed.stdout[:300]!r} stderr={completed.stderr[:300]!r}"
+        ) from exc
+    if payload.get("is_error") or completed.returncode != 0:
+        raise ClaudeCliError(
+            f"claude CLI exited {completed.returncode} with an error result: {payload.get('result')!r}"
+        )
+    return payload
 
 
 class ClaudeCliClient:
-    """LLMClient implementation that shells out to the `claude` CLI, reusing its authenticated
-    session rather than calling the hosted Anthropic API with a metered key."""
+    """LLMClient backed by the locally authenticated `claude` CLI (the owner's subscription, no API key)."""
 
     def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
-        result = _run(
-            user_message,
-            system_prompt=system_prompt,
-            resume_session_id=session_id,
-            timeout_seconds=settings.claude_timeout_seconds,
-        )
-        return result.text, result.session_id
+        args = ["--system-prompt", system_prompt] if session_id is None else ["--resume", session_id]
+        args += ["--effort", settings.claude_chat_effort]
+        payload = _run(args, user_message, settings.claude_timeout_seconds)
+        text = payload.get("result")
+        new_session_id = payload.get("session_id")
+        if not isinstance(text, str) or not text.strip() or not isinstance(new_session_id, str):
+            raise ClaudeCliError(f"claude CLI returned no usable reply: result={text!r} session_id={new_session_id!r}")
+        return text.strip(), new_session_id
 
-    def judge(self, system_prompt: str, user_message: str, timeout_seconds: int | None = None) -> str:
-        result = _run(
-            user_message,
-            system_prompt=system_prompt,
-            resume_session_id=None,
-            timeout_seconds=timeout_seconds or settings.claude_timeout_seconds,
-        )
-        return _strip_code_fence(result.text)
+    def judge(
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ResponseT],
+        *,
+        timeout_seconds: int | None = None,
+        effort: Effort = "low",
+    ) -> ResponseT:
+        args = [
+            "--system-prompt",
+            system_prompt,
+            "--json-schema",
+            json.dumps(response_model.model_json_schema()),
+            "--no-session-persistence",
+            "--effort",
+            effort,
+        ]
+        payload = _run(args, user_message, timeout_seconds or settings.claude_timeout_seconds)
+        try:
+            return response_model.model_validate(payload.get("structured_output"))
+        except ValidationError as exc:
+            raise ClaudeCliError(f"structured output did not match {response_model.__name__}: {exc}") from exc

@@ -1,18 +1,17 @@
 from __future__ import annotations
 
-import json
 import sys
 
 from pydantic import BaseModel
 
 from app.db.connection import init_db
-from app.db.milestones import create_milestone
+from app.db.milestones import create_milestone, list_milestones
 from app.llm import get_llm_client
-from app.logging import get_logger
+from app.logging import configure_logging, get_logger
 
 log = get_logger(__name__)
 
-_GENERATION_TIMEOUT_SECONDS = 300
+_GENERATION_TIMEOUT_SECONDS = 600
 
 
 class _GeneratedMilestone(BaseModel):
@@ -23,50 +22,43 @@ class _GeneratedMilestone(BaseModel):
     prerequisite_keys: list[str] = []
 
 
-class _GeneratedBatch(BaseModel):
+class _GeneratedMilestones(BaseModel):
     milestones: list[_GeneratedMilestone]
 
 
-def _build_prompt() -> tuple[str, str]:
-    system_prompt = (
-        "You design the language-independent skeleton of a communicative-function curriculum for "
-        "a conversational language-learning app - a sequence of milestones any learner works "
-        "through regardless of which language they're learning (the actual vocabulary/grammar "
-        "content is generated separately, per language, against this skeleton). Generate 15-20 "
-        "milestones spanning roughly CEFR A1 through B1/B2, starting from the most basic "
-        "(classroom language - phrases needed to participate in a lesson at all - then greetings, "
-        "then basic transactional interactions like asking for services or buying something) and "
-        "building up from there (introducing yourself, talking about daily routines, giving "
-        "directions, making plans, expressing opinions, telling stories in the past, etc. - use "
-        "your own judgment for a sensible, real progression). Each milestone needs: key (a short "
-        "unique snake_case identifier, e.g. 'classroom_language'), name (a few words), description "
-        "(one sentence naming the concrete communicative goal, e.g. 'Can order food and ask for "
-        "the bill'), cefr_level (e.g. 'A1'), and prerequisite_keys (the keys of milestones that "
-        "must come first - empty for genuinely foundational ones like classroom language and "
-        "greetings; most later milestones should depend on at least one earlier one, but it's a "
-        "DAG, not a strict line - independent milestones can share the same prerequisites). "
-        "List milestones in dependency order (every prerequisite_key must refer to a milestone "
-        "already listed earlier in the array). "
-        'Respond with JSON only: {"milestones": [{...}, ...]}, no commentary.'
-    )
-    return system_prompt, "Generate the milestone sequence now."
+_SYSTEM_PROMPT = (
+    "You design the language-independent skeleton of a communicative curriculum for a conversational "
+    "language-learning app: a sequence of milestones every learner works through, whatever language they learn "
+    "(the actual content is generated separately per language pair). Generate 15-25 milestones spanning CEFR A1 "
+    "to B1/B2, starting from the most basic (phrases needed to keep a conversation going at all - asking someone "
+    "to repeat or slow down - then greetings, then simple transactions) and building up (introducing yourself, "
+    "daily routines, directions, making plans, opinions, telling stories in the past, and so on). Each milestone: "
+    "key (unique snake_case id), name (a few words), description (one sentence naming the concrete communicative "
+    "goal, e.g. 'Can order food and ask for the bill'), cefr_level (e.g. 'A1'), prerequisite_keys (milestones "
+    "that must come first - empty only for genuinely foundational ones; it's a DAG, not a line). List them so "
+    "every prerequisite comes before the milestones that need it."
+)
 
 
 def main() -> int:
+    configure_logging()
     try:
         init_db()
-        system_prompt, user_prompt = _build_prompt()
-        raw = get_llm_client().judge(system_prompt, user_prompt, timeout_seconds=_GENERATION_TIMEOUT_SECONDS)
-        batch = _GeneratedBatch.model_validate(json.loads(raw))
-
+        if list_milestones():
+            print("Milestones already exist - refusing to create a second sequence.", file=sys.stderr)
+            return 1
+        batch = get_llm_client().judge(
+            _SYSTEM_PROMPT,
+            "Generate the milestone sequence.",
+            _GeneratedMilestones,
+            timeout_seconds=_GENERATION_TIMEOUT_SECONDS,
+            effort="medium",
+        )
         key_to_id: dict[str, int] = {}
         for generated in batch.milestones:
             missing = [key for key in generated.prerequisite_keys if key not in key_to_id]
             if missing:
-                raise ValueError(
-                    f"milestone {generated.key!r} references prerequisite(s) {missing} not yet "
-                    "seen - the model didn't list milestones in dependency order"
-                )
+                raise ValueError(f"milestone {generated.key!r} lists prerequisites {missing} that don't come before it")
             milestone = create_milestone(
                 name=generated.name,
                 description=generated.description,
@@ -80,7 +72,7 @@ def main() -> int:
         print("Failed to generate milestones - see logs/contxt.log", file=sys.stderr)
         return 1
 
-    print(f"Created {len(key_to_id)} milestones. Skim the sequence above and its prerequisite structure.")
+    print(f"Created {len(key_to_id)} milestones.")
     return 0
 
 

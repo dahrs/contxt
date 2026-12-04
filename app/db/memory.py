@@ -67,16 +67,6 @@ def get_introduced_item_ids(user_id: int) -> set[int]:
     return {row["item_id"] for row in rows}
 
 
-def get_mastered_states(user_id: int, as_of_iso: str) -> list[UserItemState]:
-    """Items already introduced and not currently due for review."""
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT * FROM user_item_state WHERE user_id = ? AND due_at > ? ORDER BY due_at ASC",
-            (user_id, as_of_iso),
-        ).fetchall()
-    return [_row_to_state(row) for row in rows]
-
-
 def get_chronic_issue_states(user_id: int, lapse_threshold: int = 2) -> list[UserItemState]:
     with get_connection() as conn:
         rows = conn.execute(
