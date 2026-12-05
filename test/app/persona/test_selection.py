@@ -26,6 +26,11 @@ def _user(is_absolute_beginner: bool = False) -> User:
         is_absolute_beginner=is_absolute_beginner,
         email=None,
         last_proactive_sent_at=None,
+        reading_help=None,
+        reminder_enabled=True,
+        reminder_time="12:00",
+        timezone="UTC",
+        last_reminder_on=None,
         created_at="2026-01-01T00:00:00Z",
     )
 

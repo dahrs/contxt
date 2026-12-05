@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import re
+from functools import lru_cache
 from typing import Literal
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 SkillItemType = Literal["vocab", "grammar", "syntax", "phonetic", "register"]
 MessageRole = Literal["user", "assistant"]
@@ -10,6 +13,9 @@ ItemOutcome = Literal["correct", "hesitant", "incorrect", "avoided"]
 EngagementValence = Literal["positive", "negative"]
 GenerationStatus = Literal["running", "failed"]
 ReplyStatus = Literal["idle", "pending", "failed"]
+ReadingHelpTarget = Literal["logographs", "words"]
+ReadingHelpDisplay = Literal["above", "inline"]
+READING_HELP_OFF = "off"
 
 
 class User(BaseModel):
@@ -22,7 +28,69 @@ class User(BaseModel):
     is_absolute_beginner: bool
     email: str | None
     last_proactive_sent_at: str | None
+    reading_help: str | None  # None: the pair's default; 'off'; or a ReadingHelpOption key
+    reminder_enabled: bool
+    reminder_time: str
+    timezone: str
+    last_reminder_on: str | None
     created_at: str
+
+
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+MAX_DISPLAY_NAME_LENGTH = 50
+
+
+@lru_cache(maxsize=1)
+def timezone_names() -> list[str]:
+    return sorted(available_timezones())
+
+
+class UserSettings(BaseModel):
+    """What a learner can change on the Settings page - validated on the way in."""
+
+    display_name: str
+    email: str | None
+    reminder_enabled: bool
+    reminder_time: str
+    timezone: str
+    reading_help: str | None
+
+    @field_validator("display_name")
+    @classmethod
+    def _display_name(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("Please enter a display name.")
+        if len(value) > MAX_DISPLAY_NAME_LENGTH:
+            raise ValueError(f"Display names are at most {MAX_DISPLAY_NAME_LENGTH} characters.")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, value: str | None) -> str | None:
+        value = (value or "").strip()
+        if not value:
+            return None
+        if not _EMAIL.fullmatch(value):
+            raise ValueError("That doesn't look like an email address.")
+        return value
+
+    @field_validator("reminder_time")
+    @classmethod
+    def _reminder_time(cls, value: str) -> str:
+        value = value.strip()[:5]  # browsers may send seconds: "12:00:00"
+        if not _CLOCK_TIME.fullmatch(value):
+            raise ValueError("Please pick a reminder time.")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _timezone(cls, value: str) -> str:
+        value = value.strip()
+        if value not in available_timezones():
+            raise ValueError("Please pick a timezone from the list, e.g. America/Toronto.")
+        return value
 
 
 class Milestone(BaseModel):
@@ -69,11 +137,34 @@ class Conversation(BaseModel):
     started_at: str
 
 
+class ReadingHelpOption(BaseModel):
+    """One kind of reading help for a language pair (see app/readings/options.py)."""
+
+    key: str
+    label: str
+    description: str
+    example: str
+    instructions: str  # for the annotating model: what to give for one piece of text
+    applies_to: ReadingHelpTarget  # Han characters only (furigana, pinyin), or every word
+    display: ReadingHelpDisplay  # over the text (ruby), or the text itself rewritten with marks added
+    is_default: bool
+
+
+class ReadingSpan(BaseModel):
+    """A piece of a message, with its reading help (None for plain text): shown above it, or - when
+    `inline`, the help being the text itself with marks added (stress, vowel marks) - in its place."""
+
+    text: str
+    reading: str | None = None
+    inline: bool = False
+
+
 class Message(BaseModel):
     id: int
     conversation_id: int
     role: MessageRole
     text: str
+    readings: list[ReadingSpan] | None
     created_at: str
 
 

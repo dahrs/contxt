@@ -15,7 +15,9 @@ from app.conversation.replies import resume_pending_replies
 from app.db.connection import init_db
 from app.db.generation_jobs import fail_interrupted_jobs
 from app.logging import configure_logging, get_logger
+from app.notifications.reminders import start_reminder_loop
 from app.routes.chat import router as chat_router
+from app.routes.settings import router as settings_router
 
 log = get_logger(__name__)
 
@@ -27,7 +29,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     interrupted = fail_interrupted_jobs()
     resumed = resume_pending_replies()
     log.info("started: %d interrupted generation job(s) reset, %d pending reply job(s) resumed", interrupted, resumed)
+    stop_reminders = start_reminder_loop()
     yield
+    if stop_reminders is not None:
+        stop_reminders.set()
 
 
 app = FastAPI(title="contxt", lifespan=lifespan)
@@ -35,6 +40,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.session_secret_key, sa
 app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(settings_router)
 
 
 @app.exception_handler(NotAuthenticatedError)

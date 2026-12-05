@@ -13,6 +13,7 @@ from app.db.conversations import (
     get_judged_item_ids,
     get_last_messages,
     get_messages,
+    get_messages_missing_readings,
     get_messages_with_persona_after,
     get_most_recent_conversation_with_persona,
     get_most_recent_persona_id,
@@ -26,8 +27,11 @@ from app.db.conversations import (
     record_opening_message,
     record_reply,
     release_reply_if_caught_up,
+    set_conversation_topic,
+    set_message_readings,
 )
 from app.db.milestones import create_milestone
+from app.db.models import ReadingSpan
 from app.db.skills import create_skill_item
 from app.db.users import create_user
 from test.factories import make_persona as _make_persona
@@ -341,3 +345,53 @@ def test__get_most_recent_conversation_with_persona_can_exclude_one() -> None:
     found = get_most_recent_conversation_with_persona(user.id, persona.id, exclude_conversation_id=current.id)
 
     assert found == earlier
+
+
+def test__messages_come_with_their_readings_of_the_requested_kind_only() -> None:
+    conversation_id = _conversation()
+    opener = record_opening_message(conversation_id, "s1", "音楽、好き?")
+    assert opener is not None
+    add_message(conversation_id, "user", "はい")
+    kana = [ReadingSpan(text="音楽", reading="おんがく"), ReadingSpan(text="、好き?")]
+    set_message_readings(opener.id, "kana", kana)
+    set_message_readings(opener.id, "romaji", [ReadingSpan(text="音楽、好き?", reading="ongaku, suki?")])
+
+    with_kana = get_messages(conversation_id, "kana")
+    assert [m.readings for m in with_kana] == [kana, None]
+    assert [m.readings for m in get_messages(conversation_id)] == [None, None]
+    assert get_messages(conversation_id, "ipa")[0].readings is None
+
+
+def test__set_message_readings_replaces_and_records_when_there_is_nothing_to_show() -> None:
+    conversation_id = _conversation()
+    opener = record_opening_message(conversation_id, "s1", "Salut")
+    assert opener is not None
+    set_message_readings(opener.id, "ipa", [ReadingSpan(text="Salut", reading="saly")])
+    set_message_readings(opener.id, "ipa", None)
+
+    assert get_messages(conversation_id, "ipa")[0].readings is None
+    assert get_messages_missing_readings(conversation_id, "ipa", 10) == []
+
+
+def test__get_messages_missing_readings_lists_recent_persona_messages_newest_first() -> None:
+    conversation_id = _conversation()
+    first = record_opening_message(conversation_id, "s1", "一")
+    assert first is not None
+    learner = add_message(conversation_id, "user", "二")
+    second = record_reply(conversation_id, "三", answered_through_message_id=learner.id)
+    third = add_message(conversation_id, "assistant", "四")
+    assert second is not None
+    set_message_readings(second.id, "kana", None)
+
+    missing = get_messages_missing_readings(conversation_id, "kana", 10)
+
+    assert [m.id for m in missing] == [third.id, first.id]
+    assert [m.id for m in get_messages_missing_readings(conversation_id, "kana", 1)] == [third.id]
+
+
+def test__set_conversation_topic_changes_only_that_conversation() -> None:
+    conversation_id = _conversation()
+
+    set_conversation_topic(conversation_id, "japanese history")
+
+    assert get_conversation(conversation_id).topic == "japanese history"  # type: ignore[union-attr]

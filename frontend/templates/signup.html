@@ -2,12 +2,18 @@
 {% block title %}contxt - sign up{% endblock %}
 {% block content %}
 <div class="auth-card">
-  <h1>contxt</h1>
-  {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <form method="post" action="/signup">
-    <label>Username<input type="text" name="username" value="{{ form.username or '' }}" required autofocus autocomplete="username"></label>
+  <div class="auth-brand">
+    <h1 class="brand">contxt</h1>
+    <p class="tagline">Learn a language by texting people who only speak it.</p>
+  </div>
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/signup" class="stack">
+    <label>Username<input type="text" name="username" value="{{ form.username or '' }}" required autofocus autocomplete="username" autocapitalize="none"></label>
     <label>Password<input type="password" name="password" required autocomplete="new-password"></label>
-    <label>Display name<input type="text" name="display_name" value="{{ form.display_name or '' }}" required></label>
+    <label>Display name
+      <span class="hint">What the personas call you.</span>
+      <input type="text" name="display_name" value="{{ form.display_name or '' }}" required autocomplete="nickname">
+    </label>
     <label>Languages
       <select name="language_pair" required>
         {% for value, pair in language_pairs.items() %}
@@ -16,8 +22,11 @@
       </select>
     </label>
     <label class="checkbox"><input type="checkbox" name="absolute_beginner" value="true"{% if form.absolute_beginner %} checked{% endif %}> I'm a complete beginner in this language</label>
-    <label>Email (optional, for message notifications)<input type="email" name="email" value="{{ form.email or '' }}" autocomplete="email"></label>
-    <label>Invite code<input type="text" name="invite_code" required></label>
+    <label><span>Email <span class="optional">(optional)</span></span>
+      <span class="hint">For a daily reminder. Change it any time in Settings.</span>
+      <input type="email" name="email" value="{{ form.email or '' }}" autocomplete="email">
+    </label>
+    <label>Invite code<input type="text" name="invite_code" required autocomplete="off" autocapitalize="none"></label>
     <button type="submit">Sign up</button>
   </form>
   <a class="link-button" href="/login">Already have an account? Log in</a>

@@ -7,10 +7,21 @@ import app.conversation.replies as replies_module
 from app.conversation.signals import ItemOutcomeEntry, SpeakerCheck, TurnJudgement
 from app.db.conversations import add_message, claim_reply, create_conversation, get_conversation, get_messages
 from app.db.memory import get_state
+from app.db.reading_help import save_help_options
 from app.llm.client import LLMError
 from app.persona.generation import _GeneratedPersona, _GeneratedPersonas
+from app.readings.annotate import _Part, _PieceHelp, _PiecesHelp
+from app.readings.options import _GeneratedOption, _GeneratedOptions
 from test.conftest import FakeLLMClient, login
-from test.factories import make_item, make_milestone, make_persona, make_user
+from test.factories import (
+    make_help_option,
+    make_item,
+    make_japanese_help_options,
+    make_milestone,
+    make_persona,
+    make_user,
+    set_reading_help,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -199,3 +210,156 @@ def test__index_lists_conversations_with_a_preview_of_the_last_message(
 
     assert "Camille" in index.text
     assert "On se voit demain ?" in index.text
+
+
+def test__index_marks_a_conversation_waiting_on_the_learner_until_they_reply(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    make_persona(name="Camille")
+    make_user()
+    login(client)
+    use_fake_llm.generate_response = ("On se voit demain ?", "cli-session-1")
+    conversation_id = _conversation_id(client.post("/chat/new", follow_redirects=False).headers["location"])
+
+    assert 'class="conversation waiting"' in client.get("/chat").text
+
+    add_message(conversation_id, "user", "Oui !")
+
+    assert 'class="conversation waiting"' not in client.get("/chat").text
+
+
+def test__chat_thread_shows_the_day_and_time_of_messages(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+    make_persona(name="Camille")
+    make_user()
+    login(client)
+    use_fake_llm.generate_response = ("Salut !", "cli-session-1")
+    conversation_id = _conversation_id(client.post("/chat/new", follow_redirects=False).headers["location"])
+
+    thread = client.get(f"/chat/{conversation_id}/thread").text
+
+    assert '<div class="day-separator" role="separator"><span>Today</span></div>' in thread
+    assert '<div class="meta assistant">' in thread
+
+
+def _kana_answer(system_prompt: str, user_prompt: str) -> _PiecesHelp:
+    return _PiecesHelp(
+        pieces=[
+            _PieceHelp(number=1, parts=[_Part(text="音楽", reading="おんがく")]),
+            _PieceHelp(number=2, parts=[_Part(text="好", reading="す")]),
+        ]
+    )
+
+
+def test__japanese_messages_get_the_pairs_default_reading_help(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+    make_persona(target_lang="jpn")
+    make_user(target_lang="jpn")
+    make_japanese_help_options()
+    login(client)
+    use_fake_llm.generate_response = ("音楽、好き?", "cli-session-1")
+    use_fake_llm.judge_responses[_PiecesHelp] = _kana_answer
+    location = client.post("/chat/new", follow_redirects=False).headers["location"]
+
+    page = client.get(location)
+
+    assert "<ruby>音楽<rt>おんがく</rt></ruby>、<ruby>好<rt>す</rt></ruby>き?" in page.text
+    assert 'data-readings="pending"' not in page.text
+    [(system_prompt, user_prompt)] = use_fake_llm.judge_calls_for(_PiecesHelp)
+    assert "Kana help" in system_prompt
+    assert "1. 音楽" in user_prompt and "2. 好" in user_prompt
+
+
+def test__switching_reading_help_fills_it_in_for_messages_already_there(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    make_persona(target_lang="jpn")
+    user = make_user(target_lang="jpn")
+    make_japanese_help_options()
+    login(client)
+    use_fake_llm.generate_response = ("音楽、好き?", "cli-session-1")
+    use_fake_llm.judge_responses[_PiecesHelp] = _kana_answer
+    location = client.post("/chat/new", follow_redirects=False).headers["location"]
+
+    set_reading_help(user.id, "romaji")
+    use_fake_llm.judge_responses[_PiecesHelp] = _PiecesHelp(
+        pieces=[_PieceHelp(number=1, parts=[_Part(text="音楽", reading="ongaku")]), _PieceHelp(number=2, parts=[])]
+    )
+    page = client.get(location)
+
+    assert "<ruby>音楽<rt>ongaku</rt></ruby>" in page.text
+    assert "おんがく" not in page.text
+    _, romaji_prompt = use_fake_llm.judge_calls_for(_PiecesHelp)[-1]
+    assert "1. 音楽" in romaji_prompt and "2. 好き" in romaji_prompt  # words, not just kanji
+
+    set_reading_help(user.id, "off")
+    assert "<ruby>" not in client.get(location).text
+
+
+def test__inline_help_shows_the_marked_text_in_place(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+    make_persona(target_lang="rus")
+    make_user(target_lang="rus")
+    save_help_options("eng", "rus", [make_help_option("stress", display="inline", is_default=True)])
+    login(client)
+    use_fake_llm.generate_response = ("Молоко есть?", "cli-session-1")
+    use_fake_llm.judge_responses[_PiecesHelp] = _PiecesHelp(
+        pieces=[
+            _PieceHelp(number=1, parts=[_Part(text="Молоко", reading="Молоко\u0301")]),
+            _PieceHelp(number=2, parts=[_Part(text="есть", reading="е\u0301сть")]),
+        ]
+    )
+    location = client.post("/chat/new", follow_redirects=False).headers["location"]
+
+    page = client.get(location)
+
+    assert "Молоко\u0301 е\u0301сть?" in page.text
+    assert "<ruby>" not in page.text
+
+
+def test__no_reading_help_is_asked_for_when_the_pair_has_none(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+    make_persona()
+    make_user()
+    save_help_options("eng", "fra", [])
+    login(client)
+
+    client.get(client.post("/chat/new", follow_redirects=False).headers["location"])
+
+    assert use_fake_llm.judge_calls_for(_PiecesHelp) == []
+
+
+def test__reading_help_options_are_generated_for_a_new_pair_on_first_need(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    make_persona(target_lang="jpn")
+    make_user(target_lang="jpn")
+    login(client)
+    use_fake_llm.judge_responses[_GeneratedOptions] = _GeneratedOptions(
+        options=[
+            _GeneratedOption(key="kana", label="Kana over kanji", instructions="Hiragana.", applies_to="logographs")
+        ],
+        default_key="kana",
+    )
+    use_fake_llm.generate_response = ("音楽", "cli-session-1")
+    use_fake_llm.judge_responses[_PiecesHelp] = _PiecesHelp(
+        pieces=[_PieceHelp(number=1, parts=[_Part(text="音楽", reading="おんがく")])]
+    )
+
+    page = client.get(client.post("/chat/new", follow_redirects=False).headers["location"])
+
+    assert "<ruby>音楽<rt>おんがく</rt></ruby>" in page.text
+    [(system_prompt, _)] = use_fake_llm.judge_calls_for(_GeneratedOptions)
+    assert "native English speaker is learning Japanese" in system_prompt
+
+
+def test__the_thread_carries_the_current_subject_for_the_header(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    make_persona()
+    make_user()
+    login(client)
+    conversation_id = _conversation_id(client.post("/chat/new", follow_redirects=False).headers["location"])
+    use_fake_llm.judge_responses[TurnJudgement] = TurnJudgement(topic="history")
+
+    client.post(
+        f"/chat/{conversation_id}/message", data={"text": "parlons d'histoire"}, headers={"X-Requested-With": "fetch"}
+    )
+
+    assert 'data-topic="history"' in client.get(f"/chat/{conversation_id}/thread").text

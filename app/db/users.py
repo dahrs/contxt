@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 
+from app.config import settings
 from app.db.connection import get_connection
-from app.db.models import User
+from app.db.models import User, UserSettings
 
 # A new user has no conversation history yet to infer real interests from (see
 # app.persona.memory.sync_after_conversation, the only other writer of interests) - select_topic
@@ -23,6 +24,11 @@ def _row_to_user(row: sqlite3.Row) -> User:
         is_absolute_beginner=bool(row["is_absolute_beginner"]),
         email=row["email"],
         last_proactive_sent_at=row["last_proactive_sent_at"],
+        reading_help=row["reading_help"],
+        reminder_enabled=bool(row["reminder_enabled"]),
+        reminder_time=row["reminder_time"],
+        timezone=row["timezone"] or settings.resolved_default_timezone,
+        last_reminder_on=row["last_reminder_on"],
         created_at=row["created_at"],
     )
 
@@ -88,3 +94,34 @@ def list_all_users() -> list[User]:
 def set_last_proactive_sent_at(user_id: int, timestamp: str) -> None:
     with get_connection() as conn:
         conn.execute("UPDATE users SET last_proactive_sent_at = ? WHERE id = ?", (timestamp, user_id))
+
+
+def update_user_settings(user_id: int, changes: UserSettings, *, skip_reminder_on: str | None = None) -> None:
+    """Saves what the learner can change in Settings. `skip_reminder_on` (a local date) marks that
+    day's reminder as done, so a reminder time moved to earlier today doesn't fire straight away."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET display_name = ?, email = ?, reminder_enabled = ?, reminder_time = ?, timezone = ?, "
+            "reading_help = ?, last_reminder_on = COALESCE(?, last_reminder_on) WHERE id = ?",
+            (
+                changes.display_name,
+                changes.email,
+                changes.reminder_enabled,
+                changes.reminder_time,
+                changes.timezone,
+                changes.reading_help,
+                skip_reminder_on,
+                user_id,
+            ),
+        )
+
+
+def claim_daily_reminder(user_id: int, local_date: str) -> bool:
+    """True exactly once per learner and local date: whoever claims it sends that day's reminder."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE users SET last_reminder_on = ? "
+            "WHERE id = ? AND (last_reminder_on IS NULL OR last_reminder_on != ?)",
+            (local_date, user_id, local_date),
+        )
+        return cur.rowcount == 1

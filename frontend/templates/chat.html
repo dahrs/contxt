@@ -2,17 +2,28 @@
 {% block title %}contxt - {{ persona_name }}{% endblock %}
 {% block head %}{% if conversation.reply_status == "pending" %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endif %}{% endblock %}
 {% block content %}
-<div class="chat-card">
+<div class="chat-card" id="chat-card">
   <header class="chat-header">
-    <a href="/chat" class="back-link" aria-label="Back to conversations">&larr;</a>
-    <h1>{{ persona_name }} <span class="topic-tag">{{ conversation.topic }}</span></h1>
+    <a href="/chat" class="icon-button" aria-label="Back to conversations" title="Back to conversations">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{{ avatar.initials }}{% if persona_status == "around now" %}<span class="presence"></span>{% endif %}</span>
+    <div class="chat-title">
+      <h1>{{ persona_name }}</h1>
+      <p class="chat-subtitle">
+        <span class="topic-tag" id="topic-tag" title="What you're talking about">{{ conversation.topic }}</span>
+        {%- if persona_status %} <span class="persona-status">· {{ persona_status }}</span>{% endif %}
+      </p>
+    </div>
   </header>
   <div class="messages" id="messages" data-thread-url="/chat/{{ conversation.id }}/thread">
     {% include "_thread.html" %}
   </div>
   <form method="post" action="/chat/{{ conversation.id }}/message" class="composer" id="composer" data-async>
-    <input type="text" name="text" placeholder="Type a message…" required autofocus autocomplete="off" maxlength="{{ max_length }}">
-    <button type="submit">Send</button>
+    <textarea name="text" rows="1" placeholder="Message {{ persona_name }}…" aria-label="Your message" required autocomplete="off" maxlength="{{ max_length }}" enterkeyhint="send"></textarea>
+    <button type="submit" class="send-button" aria-label="Send" title="Send">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
   </form>
 </div>
 <script src="/static/chat.js" defer></script>

@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}contxt - settings{% endblock %}
+{% block content %}
+<div class="list-card settings-card">
+  <header class="app-bar">
+    <a href="/chat" class="icon-button" aria-label="Back to conversations" title="Back to conversations">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1 class="app-bar-title">Settings</h1>
+  </header>
+
+  {% if notice %}<p class="flash {{ 'flash-error' if notice[1] else 'flash-ok' }}" role="status">{{ notice[0] }}</p>{% endif %}
+  {% for error in errors %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endfor %}
+
+  <form method="post" action="/settings" class="settings-form">
+    <fieldset>
+      <legend>Profile</legend>
+      <dl class="setting-info">
+        <div><dt>Username</dt><dd>{{ user.username }}</dd></div>
+        <div><dt>Learning</dt><dd>{{ languages }}</dd></div>
+      </dl>
+      <label>Display name
+        <span class="hint">What the personas call you.</span>
+        <input type="text" name="display_name" value="{{ form.display_name }}" required maxlength="50" autocomplete="nickname">
+      </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>Daily reminder email</legend>
+      <label>Email
+        <input type="email" name="email" value="{{ form.email }}" autocomplete="email" placeholder="you@example.com">
+      </label>
+      <label class="checkbox"><input type="checkbox" name="reminder_enabled" value="true"{% if form.reminder_enabled %} checked{% endif %}> Send me a reminder every day</label>
+      <div class="setting-row">
+        <label>Time
+          <input type="time" name="reminder_time" value="{{ form.reminder_time }}" step="60" required>
+        </label>
+        <label class="grow">Timezone
+          <input type="text" name="timezone" id="timezone" value="{{ form.timezone }}" list="timezones" required autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <button type="button" class="link-button" id="use-device-timezone" hidden>Use this device's timezone</button>
+      <datalist id="timezones">{% for name in timezones %}<option value="{{ name }}">{% endfor %}</datalist>
+      <div class="inline-action">
+        <button type="submit" class="secondary small" formaction="/settings/test-email" formnovalidate>Send me a test email</button>
+        <span class="hint">Goes to the saved address - save first if you just changed it.</span>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Reading help</legend>
+      {% if reading_options is none %}
+      <p class="setting-info">Working out which kinds of reading help suit {{ languages }} - reload this page in a minute.</p>
+      {% else %}
+      <p class="hint">Shown with your conversation partners' messages, to help you read and pronounce them.</p>
+      <div class="choice-list">
+        {% for option in reading_options %}
+        <label class="choice">
+          <input type="radio" name="reading_help" value="{{ option.key }}"{% if form.reading_help == option.key %} checked{% endif %}>
+          <span class="choice-body">
+            <span class="choice-title">{{ option.label }}{% if option.is_default %} <span class="badge">default</span>{% endif %}</span>
+            {% if option.example %}<span class="choice-example">{{ option.example }}</span>{% endif %}
+            {% if option.description %}<span class="hint">{{ option.description }}</span>{% endif %}
+          </span>
+        </label>
+        {% endfor %}
+        <label class="choice">
+          <input type="radio" name="reading_help" value="off"{% if form.reading_help == "off" %} checked{% endif %}>
+          <span class="choice-body"><span class="choice-title">None</span><span class="hint">Just the messages as they're written.</span></span>
+        </label>
+      </div>
+      {% endif %}
+    </fieldset>
+
+    <div class="settings-actions">
+      <button type="submit">Save</button>
+    </div>
+  </form>
+</div>
+<script>
+  (function () {
+    var button = document.getElementById("use-device-timezone");
+    var field = document.getElementById("timezone");
+    var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!button || !field || !zone || zone === field.value) return;
+    button.textContent = "Use this device's timezone (" + zone + ")";
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      field.value = zone;
+      button.hidden = true;
+    });
+  })();
+</script>
+{% endblock %}

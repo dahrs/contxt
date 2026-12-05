@@ -17,10 +17,12 @@ from app.db.conversations import (
     get_shown_item_ids,
 )
 from app.db.memory import get_state
+from app.db.models import ReadingSpan
 from app.llm.client import LLMError
 from app.persona.memory import ConversationSyncResult
+from app.readings.annotate import _Part, _PieceHelp, _PiecesHelp
 from test.conftest import FakeLLMClient
-from test.factories import make_item, make_milestone, make_persona, make_user
+from test.factories import make_item, make_japanese_help_options, make_milestone, make_persona, make_user
 
 
 @pytest.fixture(autouse=True)
@@ -280,3 +282,40 @@ def test__opening_tells_the_persona_how_long_since_they_last_talked(use_fake_llm
     schedule_reply(conversation.id)
 
     assert "The last time you talked with them was just now" in use_fake_llm.generate_calls[0][0]
+
+
+def test__a_subject_change_is_stored_and_the_persona_told_to_follow_it(use_fake_llm: FakeLLMClient) -> None:
+    conversation_id = _started(use_fake_llm)
+    opening_topic = get_conversation(conversation_id).topic  # type: ignore[union-attr]
+    use_fake_llm.judge_responses[TurnJudgement] = TurnJudgement(topic="history")
+
+    add_message(conversation_id, "user", "je préfère parler d'histoire")
+    schedule_reply(conversation_id)
+
+    assert get_conversation(conversation_id).topic == "history"  # type: ignore[union-attr]
+    assert f"Current subject: {opening_topic}" in use_fake_llm.judge_calls_for(TurnJudgement)[0][1]
+    reminder = use_fake_llm.generate_calls[-1][2]
+    assert "moved the conversation to history: go with it" in reminder
+
+
+def test__persona_messages_get_reading_help_after_they_are_delivered(use_fake_llm: FakeLLMClient) -> None:
+    use_fake_llm.generate_response = ("音楽、好き?", "session-1")
+    use_fake_llm.judge_responses[_PiecesHelp] = _PiecesHelp(
+        pieces=[
+            _PieceHelp(number=1, parts=[_Part(text="音楽", reading="おんがく")]),
+            _PieceHelp(number=2, parts=[_Part(text="好", reading="す")]),
+        ]
+    )
+    make_japanese_help_options()
+    conversation = open_conversation(make_user(target_lang="jpn"), make_persona(target_lang="jpn"))
+
+    schedule_reply(conversation.id)
+
+    [opener] = get_messages(conversation.id, "kana")
+    assert opener.text == "音楽、好き?"
+    assert opener.readings == [
+        ReadingSpan(text="音楽", reading="おんがく"),
+        ReadingSpan(text="、"),
+        ReadingSpan(text="好", reading="す"),
+        ReadingSpan(text="き?"),
+    ]

@@ -24,6 +24,11 @@ def _user(native_lang: str = "fra", target_lang: str = "jpn") -> User:
         is_absolute_beginner=False,
         email=None,
         last_proactive_sent_at=None,
+        reading_help=None,
+        reminder_enabled=True,
+        reminder_time="12:00",
+        timezone="UTC",
+        last_reminder_on=None,
         created_at="2026-01-01T00:00:00Z",
     )
 
@@ -213,11 +218,15 @@ def _reminder(
     to_show: list[SkillItem] | None = None,
     to_practice: list[SkillItem] | None = None,
     gap: timedelta | None = None,
+    topic: str = "music",
+    topic_changed: bool = False,
 ) -> str:
     return build_turn_reminder(
         persona or _persona(),
         _user(),
         "A1",
+        topic=topic,
+        topic_changed=topic_changed,
         to_show=to_show or [],
         to_practice=to_practice or [],
         time_since_last_message=gap,
@@ -280,3 +289,13 @@ def test__format_elapsed_buckets() -> None:
 
 def test__proactive_kickoff_asks_the_persona_to_break_the_ice() -> None:
     assert "Break the ice yourself" in build_proactive_kickoff_message()
+
+
+def test__turn_reminder_keeps_the_current_subject_open_to_change() -> None:
+    assert "Talking about: music - if they take it somewhere else, follow them." in _reminder()
+
+
+def test__turn_reminder_tells_the_persona_to_follow_a_subject_change() -> None:
+    reminder = _reminder(topic="japanese history", topic_changed=True)
+
+    assert "moved the conversation to japanese history: go with it, and don't steer back" in reminder

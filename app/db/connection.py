@@ -90,6 +90,60 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 2;
     COMMIT;
     """,
+    """
+    BEGIN;
+    ALTER TABLE messages ADD COLUMN readings_json TEXT;
+    ALTER TABLE users ADD COLUMN show_readings INTEGER NOT NULL DEFAULT 1;
+    PRAGMA user_version = 3;
+    COMMIT;
+    """,
+    """
+    BEGIN;
+    ALTER TABLE users ADD COLUMN reminder_enabled INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE users ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '12:00';
+    ALTER TABLE users ADD COLUMN timezone TEXT;
+    ALTER TABLE users ADD COLUMN last_reminder_on TEXT;
+    PRAGMA user_version = 4;
+    COMMIT;
+    """,
+    """
+    BEGIN;
+    CREATE TABLE IF NOT EXISTS reading_help_pairs (
+        native_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        generated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (native_lang, target_lang)
+    );
+    CREATE TABLE IF NOT EXISTS reading_help_options (
+        native_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        key TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        description TEXT NOT NULL,
+        example TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        applies_to TEXT NOT NULL CHECK (applies_to IN ('logographs', 'words')),
+        display TEXT NOT NULL CHECK (display IN ('above', 'inline')),
+        is_default INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (native_lang, target_lang, key),
+        FOREIGN KEY (native_lang, target_lang) REFERENCES reading_help_pairs (native_lang, target_lang)
+            ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS message_readings (
+        message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        help_key TEXT NOT NULL,
+        spans_json TEXT,
+        PRIMARY KEY (message_id, help_key)
+    );
+    -- Readings become a per-pair choice; the old furigana spans are regenerated on demand.
+    ALTER TABLE users ADD COLUMN reading_help TEXT;
+    UPDATE users SET reading_help = 'off' WHERE show_readings = 0;
+    ALTER TABLE users DROP COLUMN show_readings;
+    ALTER TABLE messages DROP COLUMN readings_json;
+    PRAGMA user_version = 5;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

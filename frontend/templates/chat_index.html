@@ -1,35 +1,56 @@
 {% extends "base.html" %}
 {% block title %}contxt - conversations{% endblock %}
+{% block head %}{% if refresh_soon %}<meta http-equiv="refresh" content="10">{% endif %}{% endblock %}
 {% block content %}
 <div class="list-card">
-  <header class="list-header">
-    <h1>Your conversations</h1>
-    <div class="header-actions">
-      <form method="post" action="/chat/new"><button type="submit">New conversation</button></form>
-      <form method="post" action="/chat/teacher"><button type="submit" class="secondary">Ask the teacher</button></form>
-    </div>
+  <header class="app-bar">
+    <span class="brand">contxt</span>
+    <a href="/settings" class="icon-button" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </a>
   </header>
+
+  <h1 class="page-title">Your conversations</h1>
+  <div class="header-actions">
+    <form method="post" action="/chat/new"><button type="submit">New conversation</button></form>
+    <form method="post" action="/chat/teacher"><button type="submit" class="secondary">Ask the teacher</button></form>
+  </div>
+
   {% if available_now or probably_busy %}
   <p class="availability">
-    {% if available_now %}<span class="available">Around now: {{ available_now|join(", ") }}</span>{% endif %}
+    {% if available_now %}<span class="available"><span class="presence-dot" aria-hidden="true"></span>Around now: {{ available_now|join(", ") }}</span>{% endif %}
     {% if probably_busy %}<span class="busy">Probably busy: {{ probably_busy|join(", ") }}</span>{% endif %}
   </p>
   {% endif %}
+
   <ul class="conversation-list">
     {% for row in rows %}
     <li>
-      <a href="/chat/{{ row.id }}">
-        <span class="conversation-top">
-          <span class="conversation-name">{{ row.persona_name }}{% if row.is_teacher %} <span class="badge">teacher</span>{% endif %}</span>
-          <span class="conversation-when">{{ row.when }}</span>
+      <a href="/chat/{{ row.id }}" class="conversation{% if row.waiting %} waiting{% endif %}">
+        <span class="avatar" style="--hue: {{ row.avatar.hue }}" aria-hidden="true">{{ row.avatar.initials }}{% if row.available %}<span class="presence"></span>{% endif %}</span>
+        <span class="conversation-body">
+          <span class="conversation-top">
+            <span class="conversation-name">{{ row.persona_name }}{% if row.is_teacher %} <span class="badge">teacher</span>{% endif %}</span>
+            <span class="conversation-when">{{ row.when }}</span>
+          </span>
+          <span class="conversation-bottom">
+            <span class="conversation-preview{% if row.pending %} typing{% endif %}">{{ row.preview }}</span>
+            {% if row.waiting %}<span class="turn-dot" title="Your turn to reply"><span class="visually-hidden">Your turn to reply</span></span>{% endif %}
+          </span>
         </span>
-        <span class="conversation-preview">{{ row.preview }}</span>
       </a>
     </li>
     {% else %}
-    <li class="empty">No conversations yet - start one above.</li>
+    <li class="empty">
+      <strong>No conversations yet.</strong>
+      Start one with <em>New conversation</em> - someone who shares your interests will text you first.
+      Stuck on something? <em>Ask the teacher</em>, who can explain in your own language.
+    </li>
     {% endfor %}
   </ul>
-  <form method="post" action="/logout"><button type="submit" class="link-button">Log out</button></form>
+
+  <div class="footer-actions">
+    <form method="post" action="/logout"><button type="submit" class="link-button">Log out</button></form>
+  </div>
 </div>
 {% endblock %}

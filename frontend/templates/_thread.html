@@ -1,9 +1,20 @@
-<div id="thread" data-status="{{ conversation.reply_status }}">
-  {% for message in messages %}
-  <div class="bubble {{ message.role }}">{{ message.text }}</div>
+<div id="thread" data-status="{{ conversation.reply_status }}" data-topic="{{ conversation.topic }}"{% if readings_pending %} data-readings="pending"{% endif %}>
+  {% for entry in entries %}
+  {% set message = entry.message %}
+  {% if entry.day_label %}<div class="day-separator" role="separator"><span>{{ entry.day_label }}</span></div>{% endif %}
+  <div dir="auto" class="bubble {{ message.role }}{% if entry.starts_group %} group-start{% endif %}{% if entry.ends_group %} group-end{% endif %}" title="{{ entry.time }}">
+    {%- if message.readings -%}
+      {%- for span in message.readings -%}
+        {%- if not span.reading -%}{{ span.text }}
+        {%- elif span.inline -%}{{ span.reading }}
+        {%- else -%}<ruby>{{ span.text }}<rt>{{ span.reading }}</rt></ruby>{%- endif -%}
+      {%- endfor -%}
+    {%- else -%}{{ message.text }}{%- endif -%}
+  </div>
+  {% if entry.ends_group %}<div class="meta {{ message.role }}">{{ entry.time }}</div>{% endif %}
   {% endfor %}
   {% if conversation.reply_status == "pending" %}
-  <div class="bubble assistant typing" aria-live="polite">{{ persona_name }} is typing<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></div>
+  <div class="bubble assistant group-start group-end typing" aria-live="polite">{{ persona_name }} is typing<span class="dots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></div>
   {% elif conversation.reply_status == "failed" %}
   <div class="notice" role="status">
     <span>{{ persona_name }} couldn't reply just now.</span>

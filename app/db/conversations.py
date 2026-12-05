@@ -4,7 +4,7 @@ import json
 import sqlite3
 
 from app.db.connection import get_connection
-from app.db.models import Conversation, ItemOutcome, Message, MessageRole
+from app.db.models import Conversation, ItemOutcome, Message, MessageRole, ReadingSpan
 
 
 def _row_to_conversation(row: sqlite3.Row) -> Conversation:
@@ -30,8 +30,15 @@ def _row_to_message(row: sqlite3.Row) -> Message:
         conversation_id=row["conversation_id"],
         role=row["role"],
         text=row["text"],
+        readings=_spans_from_json(row["spans_json"]) if "spans_json" in row.keys() else None,
         created_at=row["created_at"],
     )
+
+
+def _spans_from_json(spans_json: str | None) -> list[ReadingSpan] | None:
+    if spans_json is None:
+        return None
+    return [ReadingSpan.model_validate(span) for span in json.loads(spans_json)]
 
 
 def create_conversation(
@@ -99,10 +106,32 @@ def _insert_message(conn: sqlite3.Connection, conversation_id: int, role: Messag
     return _row_to_message(row)
 
 
-def get_messages(conversation_id: int) -> list[Message]:
+def get_messages(conversation_id: int, help_key: str | None = None) -> list[Message]:
+    """The conversation's messages, oldest first, each with its reading help of kind `help_key` if any."""
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id ASC", (conversation_id,)
+            """
+            SELECT m.*, r.spans_json FROM messages m
+            LEFT JOIN message_readings r ON r.message_id = m.id AND r.help_key = ?
+            WHERE m.conversation_id = ? ORDER BY m.id ASC
+            """,
+            (help_key, conversation_id),
+        ).fetchall()
+    return [_row_to_message(row) for row in rows]
+
+
+def get_messages_missing_readings(conversation_id: int, help_key: str, limit: int) -> list[Message]:
+    """The conversation's latest persona messages (up to `limit`, newest first) not yet given reading
+    help of kind `help_key`."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT m.* FROM messages m
+            WHERE m.conversation_id = ? AND m.role = 'assistant'
+              AND NOT EXISTS (SELECT 1 FROM message_readings r WHERE r.message_id = m.id AND r.help_key = ?)
+            ORDER BY m.id DESC LIMIT ?
+            """,
+            (conversation_id, help_key, limit),
         ).fetchall()
     return [_row_to_message(row) for row in rows]
 
@@ -161,6 +190,22 @@ def record_reply(conversation_id: int, text: str, answered_through_message_id: i
         if cur.rowcount != 1:
             return None
         return _insert_message(conn, conversation_id, "assistant", text)
+
+
+def set_message_readings(message_id: int, help_key: str, spans: list[ReadingSpan] | None) -> None:
+    """Stores a message's reading help of one kind; None records that there's nothing to show."""
+    spans_json = json.dumps([span.model_dump() for span in spans], ensure_ascii=False) if spans is not None else None
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO message_readings (message_id, help_key, spans_json) VALUES (?, ?, ?) "
+            "ON CONFLICT (message_id, help_key) DO UPDATE SET spans_json = excluded.spans_json",
+            (message_id, help_key, spans_json),
+        )
+
+
+def set_conversation_topic(conversation_id: int, topic: str) -> None:
+    with get_connection() as conn:
+        conn.execute("UPDATE conversations SET topic = ? WHERE id = ?", (topic, conversation_id))
 
 
 def add_conversation_targets(conversation_id: int, item_ids: list[int]) -> list[int]:

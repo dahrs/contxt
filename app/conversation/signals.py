@@ -30,11 +30,13 @@ class ItemOutcomeEntry(BaseModel):
 
 
 class TurnAssessment(BaseModel):
-    """What one exchange showed: which target items the persona's message used (shown_item_ids), and
-    how the learner's reply used the items they were expected to (outcomes)."""
+    """What one exchange showed: which target items the persona's message used (shown_item_ids), how
+    the learner's reply used the items they were expected to (outcomes), and the conversation's new
+    subject if it changed (new_topic)."""
 
     shown_item_ids: list[int] = []
     outcomes: list[ItemOutcomeEntry] = []
+    new_topic: str | None = None
 
 
 class SpeakerCheck(BaseModel):
@@ -48,7 +50,10 @@ class TurnJudgement(BaseModel):
 
     speaker_checks: list[SpeakerCheck] = []
     outcomes: list[ItemOutcomeEntry] = []
+    topic: str = ""
 
+
+_MAX_TOPIC_LENGTH = 40
 
 # Scripts written without spaces between words - and that personas space out freely for beginners.
 _UNSPACED_SCRIPT = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
@@ -90,7 +95,11 @@ def _assessment_prompt(user: User, level: str) -> str:
         "- avoided: the message clearly called for it and they worked around it instead (wrote that part in "
         "another language, or used a much clumsier substitute)\n"
         "Leave out every expression the learner's message shows nothing about - usually most of them, so an empty "
-        "outcomes list is normal. Only use the ids given."
+        "outcomes list is normal. Only use the ids given.\n"
+        "topic: what the conversation is about now, as a short lowercase English label of one to three words "
+        "(e.g. 'music', 'japanese history'). Return the current subject you're given, unchanged, unless this "
+        "exchange clearly moved to a different subject - the learner asking to talk about something else, or both "
+        "of them now talking about something else. A detail within the same subject doesn't count."
     )
 
 
@@ -103,19 +112,20 @@ def assess_turn(
     user: User,
     level: str,
     *,
+    topic: str,
     unshown: list[SkillItem],
     unjudged: list[SkillItem],
     previous_message: str | None,
     message: str,
 ) -> TurnAssessment:
     """`unshown`: items to look for in the persona's previous message; `unjudged`: items to look for in
-    the learner's message. Items the persona's message contains verbatim count as shown without asking.
-    Never raises LLMError: a failed judgement is logged, and only the verbatim matches are kept."""
+    the learner's message; `topic`: the conversation's current subject. Items the persona's message
+    contains verbatim count as shown without asking. Never raises LLMError: a failed judgement is
+    logged, and only the verbatim matches are kept."""
     literal_ids = {item.id for item in unshown if previous_message and appears_in(item.target_form, previous_message)}
     to_check = [item for item in unshown if item.id not in literal_ids]
-    if not to_check and not unjudged:
-        return TurnAssessment(shown_item_ids=sorted(literal_ids))
     user_prompt = (
+        f"Current subject: {topic}\n\n"
         f"First list - check each against the speaker's message:\n{_item_lines(to_check)}\n\n"
         f"Second list - look for these in the learner's message:\n{_item_lines(unjudged)}\n\n"
         f"The speaker's message:\n{previous_message or '(none)'}\n\n"
@@ -136,7 +146,12 @@ def assess_turn(
     for entry in judgement.outcomes:
         if entry.item_id in unjudged_ids:
             outcomes.setdefault(entry.item_id, entry)
-    return TurnAssessment(shown_item_ids=sorted(shown), outcomes=list(outcomes.values()))
+    new_topic = " ".join(judgement.topic.split()).lower()[:_MAX_TOPIC_LENGTH]
+    return TurnAssessment(
+        shown_item_ids=sorted(shown),
+        outcomes=list(outcomes.values()),
+        new_topic=new_topic if new_topic and new_topic != topic.lower() else None,
+    )
 
 
 def record_exposures(user_id: int, persona_message_id: int, items: list[SkillItem]) -> None:

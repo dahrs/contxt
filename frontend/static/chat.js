@@ -6,14 +6,32 @@
   if (!messages || !composer) return;
 
   const threadUrl = messages.dataset.threadUrl;
-  const input = composer.querySelector("input[name=text]");
+  const input = composer.querySelector("textarea[name=text]");
   const fetchHeaders = { "X-Requested-With": "fetch" };
   const pollMs = 2500;
   let pollTimer = null;
+  let sending = false;
+
+  function thread() {
+    return document.getElementById("thread");
+  }
 
   function status() {
-    const thread = document.getElementById("thread");
-    return thread ? thread.dataset.status : "idle";
+    const current = thread();
+    return current ? current.dataset.status : "idle";
+  }
+
+  // A reply on its way, or reading help still being added to the messages.
+  function waiting() {
+    const current = thread();
+    return status() === "pending" || (current !== null && current.dataset.readings === "pending");
+  }
+
+  // The subject can change mid-conversation; the thread carries the current one.
+  function updateTopic() {
+    const current = thread();
+    const tag = document.getElementById("topic-tag");
+    if (current && tag && current.dataset.topic) tag.textContent = current.dataset.topic;
   }
 
   function scrollToEnd() {
@@ -24,9 +42,15 @@
     return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
   }
 
+  // The box grows with what's typed, up to a limit set in the stylesheet.
+  function fitInput() {
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+  }
+
   function schedulePoll() {
     clearTimeout(pollTimer);
-    if (status() === "pending") pollTimer = setTimeout(refresh, pollMs);
+    if (waiting()) pollTimer = setTimeout(refresh, pollMs);
   }
 
   async function refresh() {
@@ -36,6 +60,7 @@
         const follow = nearEnd();
         messages.innerHTML = await response.text();
         if (follow) scrollToEnd();
+        updateTopic();
       }
     } catch (error) {
       // Offline for a moment: keep polling, the next tick will catch up.
@@ -48,21 +73,55 @@
     if (!response.ok) throw new Error("HTTP " + response.status);
   }
 
-  composer.addEventListener("submit", async function (event) {
-    event.preventDefault();
+  // Show the message straight away; the next refresh replaces it with the stored one.
+  function showSending(text) {
+    const current = thread();
+    if (!current) return null;
+    const bubble = document.createElement("div");
+    bubble.className = "bubble user group-start group-end sending";
+    bubble.textContent = text;
+    current.appendChild(bubble);
+    scrollToEnd();
+    return bubble;
+  }
+
+  async function send() {
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || sending) return;
+    sending = true;
     input.value = "";
+    fitInput();
+    const bubble = showSending(text);
     try {
       await post(composer.action, new URLSearchParams({ text: text }));
     } catch (error) {
+      if (bubble) bubble.remove();
       input.value = text;
+      fitInput();
+      composer.classList.add("send-failed");
+      setTimeout(function () { composer.classList.remove("send-failed"); }, 2500);
+      sending = false;
       return;
     }
+    sending = false;
     await refresh();
     scrollToEnd();
+  }
+
+  composer.addEventListener("submit", function (event) {
+    event.preventDefault();
+    send();
     input.focus();
   });
+
+  // Enter sends, Shift+Enter starts a new line. Not while an input method (e.g. Japanese kana-to-kanji)
+  // is composing: there Enter confirms the conversion.
+  input.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    send();
+  });
+  input.addEventListener("input", fitInput);
 
   messages.addEventListener("submit", async function (event) {
     const form = event.target;
@@ -76,6 +135,8 @@
     await refresh();
   });
 
+  // Opening the on-screen keyboard by itself would cover the conversation on a phone.
+  if (window.matchMedia("(pointer: fine)").matches) input.focus();
   scrollToEnd();
   schedulePoll();
 })();

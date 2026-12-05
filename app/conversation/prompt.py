@@ -159,7 +159,10 @@ def _engagement_fragment(topics: list[EngagementTopic]) -> str:
 def _focus_fragment(context: PromptContext) -> str:
     native = language_name(context.user.native_lang)
     items = context.new_items + context.review_items
-    lines = [f"## This conversation\nSteer toward: {context.topic}."]
+    lines = [
+        f"## This conversation\nStart around: {context.topic}. That's only a way in - whenever they bring up "
+        "something else, follow them there."
+    ]
     if context.goals:
         goals = "; ".join(f"{goal.name} ({goal.description})" for goal in context.goals)
         lines.append(
@@ -218,15 +221,17 @@ def build_turn_reminder(
     user: User,
     level: str,
     *,
+    topic: str,
+    topic_changed: bool,
     to_show: list[SkillItem],
     to_practice: list[SkillItem],
     time_since_last_message: timedelta | None,
 ) -> str:
     """Prepended to each user turn sent to the model (never stored or shown). The session's system
     prompt is frozen at its first turn, so this carries what must hold now: the moment, the language
-    rule, and the conversation's target items - `to_show` (not used by the persona yet; may have been
-    added after the system prompt, so their notes come along) and `to_practice` (shown, but the learner
-    hasn't used them yet)."""
+    rule, the current subject (which the learner may have just changed), and the conversation's target
+    items - `to_show` (not used by the persona yet; may have been added after the system prompt, so
+    their notes come along) and `to_practice` (shown, but the learner hasn't used them yet)."""
     native = language_name(user.native_lang)
     target = language_name(user.target_lang)
     gap = (
@@ -246,6 +251,11 @@ def build_turn_reminder(
             "explain them)"
         )
         practice = "They've seen these but not used them yet - leave natural openings for them to"
+    subject = (
+        f" They've just moved the conversation to {topic}: go with it, and don't steer back to the earlier subject."
+        if topic_changed
+        else f" Talking about: {topic} - if they take it somewhere else, follow them."
+    )
     focus = ""
     if to_show:
         focus += f" {show}: {_inline_items(to_show, with_notes=True)}."
@@ -253,6 +263,6 @@ def build_turn_reminder(
         focus += f" {practice}: {_inline_items(to_practice, with_notes=False)}."
     return (
         f"<reminder>Not from {user.display_name} - a private note for you. You're {persona.name}; it's "
-        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{focus} Never mention this note."
+        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{subject}{focus} Never mention this note."
         "</reminder>"
     )

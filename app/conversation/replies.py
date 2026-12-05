@@ -33,6 +33,7 @@ from app.db.conversations import (
     record_opening_message,
     record_reply,
     release_reply_if_caught_up,
+    set_conversation_topic,
 )
 from app.db.engagement import get_engagement_topics
 from app.db.memory import get_introduced_item_ids
@@ -46,6 +47,7 @@ from app.llm.client import LLMClient, LLMError
 from app.logging import get_logger
 from app.persona.memory import sync_after_conversation
 from app.persona.selection import shared_interest
+from app.readings.fill import request_readings
 
 log = get_logger(__name__)
 
@@ -110,6 +112,8 @@ def run_reply_job(conversation_id: int) -> None:
                 if unanswered:
                     _deliver_reply(conversation, unanswered)
             if release_reply_if_caught_up(conversation_id):
+                # Reading help follows in the background: the message itself shouldn't wait for it.
+                request_readings(conversation, _participants(conversation)[0])
                 return
         raise RuntimeError(f"reply job still not caught up after {_MAX_ROUNDS} rounds")
     except Exception as exc:
@@ -223,6 +227,7 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         llm,
         user,
         level,
+        topic=conversation.topic,
         unshown=[item for item in targets if item.id not in shown | judged] if previous is not None else [],
         unjudged=[item for item in targets if item.id not in judged],
         previous_message=previous.text if previous is not None else None,
@@ -238,6 +243,10 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
     if previous is not None and assessment.shown_item_ids:
         record_exposures(user.id, previous.id, [item for item in targets if item.id in assessment.shown_item_ids])
     apply_outcomes(user.id, unanswered[-1].id, assessment.outcomes)
+    topic = assessment.new_topic or conversation.topic
+    if assessment.new_topic is not None:
+        set_conversation_topic(conversation.id, assessment.new_topic)
+        log.info("conversation %d: subject moved from %r to %r", conversation.id, conversation.topic, topic)
     shown |= set(assessment.shown_item_ids)
     judged |= {outcome.item_id for outcome in assessment.outcomes}
 
@@ -246,6 +255,8 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         persona,
         user,
         level,
+        topic=topic,
+        topic_changed=assessment.new_topic is not None,
         to_show=[item for item in targets if item.id not in shown | judged],
         to_practice=[item for item in targets if item.id in shown and item.id not in judged],
         time_since_last_message=gap,

@@ -28,13 +28,35 @@ every model call (no API key).
   count as introduced, which is what moves the learner forward) and how the learner used the items in
   their own message (FSRS schedules reviews from that). Once every target has been covered and practiced
   for a few exchanges, the conversation takes on the next items, so long chats and the teacher's
-  standing thread keep teaching.
+  standing thread keep teaching. The same judge call tracks the subject: a conversation starts around one
+  of the learner's interests (the label next to the persona's name), and when the learner moves it
+  elsewhere, the label follows and the persona is told to go along rather than steer back.
+- **Reading help** (`app/readings/`): what helps depends on the language pair, so the options are
+  generated once per pair by the model (`readings/options.py`) and the learner picks one in Settings, or
+  none. For example: kana over kanji, romaji or IPA for Japanese; stress marks, a transliteration or IPA
+  for Russian; harakat, Arabizi or a scholarly romanization for Arabic. Transliterations follow the
+  learner's own spelling habits (French-style for a French speaker), and none is offered into a script
+  they already read the language in. Each persona message gets the chosen help in the background, right
+  after it's delivered (`readings/fill.py`); switching options fills in the conversation's recent
+  messages. The code finds the pieces that get help and checks the model's answer: parts must join back
+  into the exact text, and inline help (stress or vowel marks) may only add marks. Shown above the words
+  (`<ruby>`), or in place for inline marks.
+- **Pages** (`frontend/`, view helpers in `app/routes/display.py`): server-rendered Jinja2 with one small
+  script for the chat (optimistic send, Enter to send / Shift+Enter for a new line, polling while a reply
+  is on its way). Full-screen on phones, light/dark following the system. The conversation list marks
+  whose turn it is and who's around now; the chat groups messages by sender and day, with local times.
 - **Replies are background jobs** (`conversation/replies.py`): sending a message stores it and returns
   immediately. One job per conversation (claimed atomically in SQLite) writes the reply, retries a flaky
   model call, and picks up any messages sent meanwhile. The page shows "… is typing" and polls
   `/chat/{id}/thread` until the reply lands; a reply that still fails offers "Try again".
 - **Proactive messages** (`scripts/send_daily_messages.py`, run hourly): a persona you talk to a lot may
   text you first when they're free.
+- **Daily reminder email** (`app/notifications/reminders.py`): once a day at the learner's chosen time
+  (noon in the server's timezone by default), an email says who's waiting for a reply, or nudges them
+  back. A loop inside the web app checks every minute; each day's send is claimed in the database first,
+  so it goes out once. One missed while the app was down still goes out within 3 hours.
+- **Settings** (`/settings`, `app/routes/settings.py`): display name, email, reminder on/off, time and
+  timezone, the reading help to show, and a "send me a test email" button.
 
 ## Setup
 
@@ -52,7 +74,8 @@ uv run python scripts/generate_milestones.py
 ```
 
 Personas and skill items are generated on demand. These scripts only pre-fill them:
-`scripts/generate_personas.py <target_lang>` and `scripts/generate_skill_items.py <native> <target>`.
+`scripts/generate_personas.py <target_lang>`, `scripts/generate_skill_items.py <native> <target>` and
+`scripts/generate_reading_help.py <native> <target>` (which also regenerates a pair's reading-help options).
 Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 
 ### Settings (`.env`, prefix `CONTXT_`)
@@ -64,7 +87,9 @@ Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 | `CLAUDE_CLI_PATH` | Absolute path to `claude` (systemd's PATH doesn't include `~/.local/bin`) |
 | `CLAUDE_TIMEOUT_SECONDS` | Per-call timeout (default 120) |
 | `CLAUDE_MODEL`, `CLAUDE_CHAT_EFFORT` | Model alias and reasoning effort for persona replies |
-| `SMTP_*` | Optional email notifications for proactive messages |
+| `SMTP_*` | Daily reminder emails (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS`; STARTTLS, e.g. Gmail on 587 with an app password). Without them no email is sent and a warning is logged |
+| `PUBLIC_URL` | The address learners use, for links in emails |
+| `DEFAULT_TIMEZONE` | Learners' timezone until they pick one in Settings (default: the server's) |
 | `LINGDIFF_API_URL` | Optional: real typological comparison data to ground curriculum generation |
 
 Every model call runs `claude -p` with **all tools disabled** (`--tools ""`), so a chat message can never

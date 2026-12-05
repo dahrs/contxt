@@ -20,6 +20,12 @@ def _test_log_dir(tmp_path_factory: pytest.TempPathFactory) -> None:
     settings.log_dir = tmp_path_factory.mktemp("logs")
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_reminder_loop() -> None:
+    """Tests call send_due_reminders directly; a real minute-by-minute loop would never return here."""
+    settings.reminder_loop_enabled = False
+
+
 @pytest.fixture(autouse=True)
 def tmp_sqlite_db(tmp_path: Path) -> None:
     """Every test gets its own fresh sqlite file - real DB I/O, not mocks."""

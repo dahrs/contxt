@@ -27,11 +27,13 @@ def _assess(
     previous_message: str | None = "Salut !",
     message: str = "bonjour",
     level: str = "A1",
+    topic: str = "food",
 ) -> TurnAssessment:
     return assess_turn(
         llm,
         user,
         level,
+        topic=topic,
         unshown=unshown or [],
         unjudged=unjudged or [],
         previous_message=previous_message,
@@ -39,18 +41,32 @@ def _assess(
     )
 
 
-def test__assess_turn_skips_the_llm_when_there_is_nothing_to_look_for(fake_llm: FakeLLMClient) -> None:
-    assert _assess(fake_llm, make_user()) == TurnAssessment()
-    assert fake_llm.judge_calls == []
+def test__assess_turn_reports_a_new_subject(fake_llm: FakeLLMClient) -> None:
+    fake_llm.judge_responses[TurnJudgement] = TurnJudgement(topic="  Japanese   History ")
+
+    assessment = _assess(fake_llm, make_user(), topic="music")
+
+    assert assessment.new_topic == "japanese history"
+    assert "Current subject: music" in fake_llm.judge_calls_for(TurnJudgement)[0][1]
 
 
-def test__assess_turn_counts_a_verbatim_use_as_shown_without_asking_the_judge(fake_llm: FakeLLMClient) -> None:
+def test__assess_turn_reports_no_new_subject_when_it_is_unchanged_or_missing(fake_llm: FakeLLMClient) -> None:
+    user = make_user()
+    fake_llm.judge_responses[TurnJudgement] = TurnJudgement(topic="Music")
+    assert _assess(fake_llm, user, topic="music").new_topic is None
+
+    fake_llm.judge_responses[TurnJudgement] = TurnJudgement()
+    assert _assess(fake_llm, user, topic="music").new_topic is None
+
+
+def test__assess_turn_counts_a_verbatim_use_as_shown_without_asking_the_judge_about_it(fake_llm: FakeLLMClient) -> None:
     item = make_item(make_milestone(), "ça va")
 
     assessment = _assess(fake_llm, make_user(), unshown=[item], previous_message="Salut, ÇA VA ?")
 
     assert assessment.shown_item_ids == [item.id]
-    assert fake_llm.judge_calls == []
+    speaker_list = fake_llm.judge_calls_for(TurnJudgement)[0][1].split("Second list")[0]
+    assert "ça va" not in speaker_list
 
 
 def test__assess_turn_asks_the_judge_about_patterns_and_learner_use(fake_llm: FakeLLMClient) -> None:
@@ -126,7 +142,7 @@ def test__assess_turn_keeps_only_verbatim_matches_when_the_judge_fails(fake_llm:
 
     assessment = _assess(fake_llm, make_user(), unshown=[literal, other], unjudged=[other])
 
-    assert assessment == TurnAssessment(shown_item_ids=[literal.id])
+    assert assessment == TurnAssessment(shown_item_ids=[literal.id])  # and no subject change
 
 
 def test__appears_in_ignores_spacing_and_punctuation_in_unspaced_scripts() -> None:

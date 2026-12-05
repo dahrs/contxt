@@ -30,11 +30,24 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from_address: str = ""
     lingdiff_api_url: str = ""
+    # Where learners reach the app - used for links in emails.
+    public_url: str = "http://127.0.0.1:8001"
+    # A learner's timezone until they pick one in Settings; empty means the server's own.
+    default_timezone: str = ""
+    # Daily reminder emails are sent by a loop inside the web app (app/notifications/reminders.py).
+    reminder_loop_enabled: bool = True
     invite_code_hashes: str = ""
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "contxt.sqlite3"
+
+    @property
+    def resolved_default_timezone(self) -> str:
+        if self.default_timezone:
+            return self.default_timezone
+        target = Path("/etc/localtime").resolve().as_posix()
+        return target.split("/zoneinfo/", 1)[1] if "/zoneinfo/" in target else "UTC"
 
     @property
     def invite_code_hash_list(self) -> list[str]:

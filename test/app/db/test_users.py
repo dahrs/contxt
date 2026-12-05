@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from app.config import settings
+from app.db.models import UserSettings
 from app.db.users import (
+    claim_daily_reminder,
     create_user,
     get_interests,
     get_user_by_id,
@@ -8,6 +11,7 @@ from app.db.users import (
     list_all_users,
     set_interests,
     set_last_proactive_sent_at,
+    update_user_settings,
 )
 
 
@@ -80,3 +84,44 @@ def test__set_last_proactive_sent_at_roundtrip() -> None:
     set_last_proactive_sent_at(user.id, "2026-01-01T00:00:00Z")
 
     assert get_user_by_id(user.id).last_proactive_sent_at == "2026-01-01T00:00:00Z"  # type: ignore[union-attr]
+
+
+def test__new_users_get_default_reading_help_and_a_noon_reminder_in_the_server_timezone() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+
+    assert user.reading_help is None and user.reminder_enabled
+    assert (user.reminder_time, user.timezone, user.last_reminder_on) == (
+        "12:00",
+        settings.resolved_default_timezone,
+        None,
+    )
+
+
+def test__update_user_settings_saves_every_field_and_can_mark_todays_reminder_done() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+    changes = UserSettings(
+        display_name="Kimmy",
+        email="kim@example.com",
+        reminder_enabled=False,
+        reminder_time="08:30",
+        timezone="Asia/Tokyo",
+        reading_help="off",
+    )
+
+    update_user_settings(user.id, changes)
+    saved = get_user_by_id(user.id)
+    assert saved is not None
+    assert (saved.display_name, saved.email, saved.reminder_enabled) == ("Kimmy", "kim@example.com", False)
+    assert (saved.reminder_time, saved.timezone, saved.reading_help) == ("08:30", "Asia/Tokyo", "off")
+    assert saved.last_reminder_on is None
+
+    update_user_settings(user.id, changes, skip_reminder_on="2026-12-04")
+    assert get_user_by_id(user.id).last_reminder_on == "2026-12-04"  # type: ignore[union-attr]
+
+
+def test__claim_daily_reminder_succeeds_once_per_local_date() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+
+    assert claim_daily_reminder(user.id, "2026-12-04")
+    assert not claim_daily_reminder(user.id, "2026-12-04")
+    assert claim_daily_reminder(user.id, "2026-12-05")

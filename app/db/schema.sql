@@ -11,6 +11,15 @@ CREATE TABLE IF NOT EXISTS users (
     is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
     email TEXT,
     last_proactive_sent_at TEXT,
+    -- Reading help shown over persona messages: NULL for the language pair's default, 'off', or a
+    -- reading_help_options key.
+    reading_help TEXT,
+    -- Daily reminder email at reminder_time (HH:MM) in timezone (NULL: the server's default);
+    -- last_reminder_on is the learner's local date of the last one, so it goes out once a day.
+    reminder_enabled INTEGER NOT NULL DEFAULT 1,
+    reminder_time TEXT NOT NULL DEFAULT '12:00',
+    timezone TEXT,
+    last_reminder_on TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
@@ -106,7 +115,8 @@ CREATE TABLE IF NOT EXISTS user_item_state (
     PRIMARY KEY (user_id, item_id)
 );
 
--- A conversation's topic and engagement topics are fixed when it opens; its target items start from
+-- A conversation's topic starts as the opening brief's and follows the conversation when the subject
+-- changes; its engagement topics are fixed when it opens; its target items start from
 -- the opening brief and grow as earlier ones get covered (conversation/replies.py). Replies
 -- are produced by a background job: reply_status is 'pending' while one is queued or running, and
 -- answered_through_message_id is the newest user message the persona has already replied to.
@@ -161,6 +171,41 @@ CREATE TABLE IF NOT EXISTS engagement_topics (
 
 -- In-flight (or just-failed) on-demand content generation, keyed e.g. 'personas:jpn' or
 -- 'skill_items:fra:jpn:3'. The generated rows themselves are the lasting "done" signal.
+-- The kinds of reading help worth offering a learner of target_lang whose native language is native_lang
+-- (kana over kanji, stress marks, romanization, IPA, ...), generated once per pair (app/readings/options.py).
+-- A pair row with no options means none are useful.
+CREATE TABLE IF NOT EXISTS reading_help_pairs (
+    native_lang TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    generated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (native_lang, target_lang)
+);
+
+CREATE TABLE IF NOT EXISTS reading_help_options (
+    native_lang TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT NOT NULL,
+    example TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    applies_to TEXT NOT NULL CHECK (applies_to IN ('logographs', 'words')),
+    display TEXT NOT NULL CHECK (display IN ('above', 'inline')),
+    is_default INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (native_lang, target_lang, key),
+    FOREIGN KEY (native_lang, target_lang) REFERENCES reading_help_pairs (native_lang, target_lang) ON DELETE CASCADE
+);
+
+-- A persona message's reading help of one kind: the text split into spans, each with its help where
+-- there is some. spans_json NULL: done, nothing to show.
+CREATE TABLE IF NOT EXISTS message_readings (
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    help_key TEXT NOT NULL,
+    spans_json TEXT,
+    PRIMARY KEY (message_id, help_key)
+);
+
 CREATE TABLE IF NOT EXISTS generation_jobs (
     key TEXT PRIMARY KEY,
     status TEXT NOT NULL CHECK (status IN ('running', 'failed')),

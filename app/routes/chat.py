@@ -20,6 +20,8 @@ from app.db.models import Conversation, Persona, User
 from app.db.personas import get_beginner_teacher_persona, get_persona
 from app.persona.availability import ensure_beginner_teacher, ensure_regular_roster
 from app.persona.selection import is_free_now, select_persona
+from app.readings.fill import request_readings
+from app.routes.display import avatar_for, thread_entries
 
 router = APIRouter()
 templates = Jinja2Templates(directory="frontend/templates")
@@ -65,11 +67,17 @@ def chat_index(request: Request, user: User = Depends(require_user)) -> Response
         else:
             preview = ("You: " if last.role == "user" else "") + last.text
         since = elapsed_since(last.created_at if last is not None else conversation.started_at)
+        is_teacher = persona is not None and persona.is_beginner_teacher
         rows.append(
             {
                 "id": conversation.id,
                 "persona_name": _persona_name(persona),
-                "is_teacher": persona is not None and persona.is_beginner_teacher,
+                "avatar": avatar_for(_persona_name(persona)),
+                "is_teacher": is_teacher,
+                "available": persona is not None and not is_teacher and is_free_now(persona),
+                # The persona wrote last: the learner's turn.
+                "waiting": conversation.reply_status != "pending" and last is not None and last.role == "assistant",
+                "pending": conversation.reply_status == "pending",
                 "preview": preview if len(preview) <= _PREVIEW_LENGTH else preview[: _PREVIEW_LENGTH - 1] + "…",
                 "when": format_elapsed(since) if since is not None else "",
             }
@@ -81,6 +89,7 @@ def chat_index(request: Request, user: User = Depends(require_user)) -> Response
         "chat_index.html",
         {
             "rows": rows,
+            "refresh_soon": any(row["pending"] for row in rows),
             "available_now": sorted(p.name for p in friends if is_free_now(p)),
             "probably_busy": sorted(p.name for p in friends if not is_free_now(p)),
         },
@@ -112,11 +121,22 @@ def chat_teacher(user: User = Depends(require_user)) -> RedirectResponse:
     return _redirect(f"/chat/{conversation.id}")
 
 
-def _thread_context(conversation: Conversation) -> dict[str, object]:
+def _persona_status(persona: Persona | None) -> str:
+    if persona is None:
+        return ""
+    if persona.is_beginner_teacher:
+        return "your teacher"
+    return "around now" if is_free_now(persona) else "probably busy"
+
+
+def _thread_context(conversation: Conversation, user: User) -> dict[str, object]:
+    help_option, readings_pending = request_readings(conversation, user)
+    messages = get_messages(conversation.id, help_option.key if help_option is not None else None)
     return {
         "conversation": conversation,
-        "messages": get_messages(conversation.id),
+        "entries": thread_entries(messages, user.timezone),
         "persona_name": _persona_name(get_persona(conversation.persona_id)),
+        "readings_pending": readings_pending,
     }
 
 
@@ -125,8 +145,16 @@ def chat_view(request: Request, conversation_id: int, user: User = Depends(requi
     conversation = _owned_conversation(conversation_id, user)
     if conversation is None:
         return _redirect("/chat")
+    persona = get_persona(conversation.persona_id)
     return templates.TemplateResponse(
-        request, "chat.html", {**_thread_context(conversation), "max_length": MAX_MESSAGE_LENGTH}
+        request,
+        "chat.html",
+        {
+            **_thread_context(conversation, user),
+            "avatar": avatar_for(_persona_name(persona)),
+            "persona_status": _persona_status(persona),
+            "max_length": MAX_MESSAGE_LENGTH,
+        },
     )
 
 
@@ -136,7 +164,7 @@ def chat_thread(request: Request, conversation_id: int, user: User = Depends(req
     conversation = _owned_conversation(conversation_id, user)
     if conversation is None:
         return Response(status_code=404)
-    return templates.TemplateResponse(request, "_thread.html", _thread_context(conversation))
+    return templates.TemplateResponse(request, "_thread.html", _thread_context(conversation, user))
 
 
 @router.post("/chat/{conversation_id}/message")

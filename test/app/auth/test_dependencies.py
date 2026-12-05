@@ -32,6 +32,11 @@ def _user(id_: int = 1) -> User:
         is_absolute_beginner=False,
         email=None,
         last_proactive_sent_at=None,
+        reading_help=None,
+        reminder_enabled=True,
+        reminder_time="12:00",
+        timezone="UTC",
+        last_reminder_on=None,
         created_at="2026-01-01T00:00:00Z",
     )
 

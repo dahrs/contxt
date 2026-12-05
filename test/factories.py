@@ -2,10 +2,21 @@ from __future__ import annotations
 
 from app.auth.security import hash_password
 from app.db.milestones import create_milestone
-from app.db.models import Milestone, Persona, SkillItem, SkillItemType, User
+from app.db.models import (
+    Milestone,
+    Persona,
+    ReadingHelpDisplay,
+    ReadingHelpOption,
+    ReadingHelpTarget,
+    SkillItem,
+    SkillItemType,
+    User,
+    UserSettings,
+)
 from app.db.personas import create_persona
+from app.db.reading_help import save_help_options
 from app.db.skills import create_skill_item
-from app.db.users import create_user
+from app.db.users import create_user, get_user_by_id, update_user_settings
 
 
 def make_user(
@@ -77,3 +88,49 @@ def make_item(
     return create_skill_item(
         item_type, native_lang, target_lang, milestone.id, target_form, notes, prerequisite_ids=prerequisite_ids
     )
+
+
+def set_reading_help(user_id: int, reading_help: str | None) -> None:
+    user = get_user_by_id(user_id)
+    assert user is not None
+    update_user_settings(
+        user_id,
+        UserSettings(
+            display_name=user.display_name,
+            email=user.email,
+            reminder_enabled=user.reminder_enabled,
+            reminder_time=user.reminder_time,
+            timezone=user.timezone,
+            reading_help=reading_help,
+        ),
+    )
+
+
+def make_help_option(
+    key: str,
+    *,
+    applies_to: ReadingHelpTarget = "words",
+    display: ReadingHelpDisplay = "above",
+    is_default: bool = False,
+) -> ReadingHelpOption:
+    return ReadingHelpOption(
+        key=key,
+        label=f"{key.title()} help",
+        description=f"Shows {key}.",
+        example=f"example of {key}",
+        instructions=f"Give the {key}.",
+        applies_to=applies_to,
+        display=display,
+        is_default=is_default,
+    )
+
+
+def make_japanese_help_options(native_lang: str = "eng") -> list[ReadingHelpOption]:
+    """Kana over kanji (the default), romaji and IPA - stored for native_lang -> Japanese."""
+    options = [
+        make_help_option("kana", applies_to="logographs", is_default=True),
+        make_help_option("romaji"),
+        make_help_option("ipa"),
+    ]
+    save_help_options(native_lang, "jpn", options)
+    return options
