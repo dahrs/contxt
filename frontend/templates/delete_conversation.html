@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}contxt - delete conversation{% endblock %}
+{% block content %}
+<div class="auth-card confirm-card">
+  <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{{ avatar.initials }}</span>
+  <h1 class="app-bar-title">Delete your conversation with {{ persona_name }}?</h1>
+  <p class="hint">
+    Its messages are removed for good. What you've learned stays in your progress.
+    {%- if is_teacher %} "Ask the teacher" starts a fresh thread next time.{% endif %}
+  </p>
+  <form method="post" action="/chat/{{ conversation.id }}/delete" class="stack">
+    <label class="checkbox top">
+      <input type="checkbox" name="forget" value="true">
+      <span>Also make {{ persona_name }} forget everything they know about you
+        <span class="hint">Otherwise they keep what they remember from your earlier chats.</span>
+      </span>
+    </label>
+    <div class="confirm-actions">
+      <a href="/chat/{{ conversation.id }}" class="button-link secondary">Cancel</a>
+      <button type="submit" class="danger">Delete</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

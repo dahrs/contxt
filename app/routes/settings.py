@@ -10,12 +10,12 @@ from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
 from app.db.models import READING_HELP_OFF, ReadingHelpOption, User, UserSettings, timezone_names
-from app.db.users import update_user_settings
-from app.languages import language_name
+from app.db.users import list_user_pairs, update_user_settings
 from app.logging import get_logger
 from app.notifications.email import EmailNotConfiguredError
 from app.notifications.reminders import local_now, reminder_passed_today, send_reminder
 from app.readings.options import chosen_help, ensure_help_options
+from app.routes.languages import pair_name
 
 log = get_logger(__name__)
 router = APIRouter()
@@ -59,7 +59,8 @@ def _page(
             "form": form,
             "errors": errors or [],
             "notice": notice,
-            "languages": f"{language_name(user.native_lang)} → {language_name(user.target_lang)}",
+            "languages": pair_name(user.native_lang, user.target_lang),
+            "learning": [pair_name(pair.native_lang, pair.target_lang) for pair in list_user_pairs(user.id)],
             "reading_options": options,
             "timezones": timezone_names(),
         },

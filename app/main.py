@@ -17,6 +17,7 @@ from app.db.generation_jobs import fail_interrupted_jobs
 from app.logging import configure_logging, get_logger
 from app.notifications.reminders import start_reminder_loop
 from app.routes.chat import router as chat_router
+from app.routes.languages import router as languages_router
 from app.routes.settings import router as settings_router
 
 log = get_logger(__name__)
@@ -40,6 +41,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.session_secret_key, sa
 app.mount("/static", StaticFiles(directory="frontend/static"), name="static")
 app.include_router(auth_router)
 app.include_router(chat_router)
+app.include_router(languages_router)
 app.include_router(settings_router)
 
 

@@ -8,7 +8,7 @@ from app.config import settings
 from app.db.conversations import get_last_messages, list_conversations
 from app.db.models import User
 from app.db.personas import get_persona
-from app.db.users import claim_daily_reminder, list_all_users
+from app.db.users import claim_daily_reminder, list_all_users, list_user_pairs
 from app.languages import language_name
 from app.logging import get_logger
 from app.notifications.email import EmailNotConfiguredError, send_notification_email
@@ -46,7 +46,8 @@ def due_reminder_date(user: User, now: datetime) -> date | None:
 
 
 def _waiting_persona_names(user: User) -> list[str]:
-    """Personas whose message is the latest in a conversation - waiting on the learner - newest first."""
+    """Personas whose message is the latest in a conversation - waiting on the learner - newest first,
+    in any of their language pairs."""
     conversations = list_conversations(user.id)
     last_messages = get_last_messages([c.id for c in conversations])
     names: list[str] = []
@@ -70,7 +71,8 @@ def _join_names(names: list[str]) -> str:
 
 def build_reminder(user: User) -> tuple[str, str]:
     """The email's subject and body."""
-    target = language_name(user.target_lang)
+    targets = dict.fromkeys(language_name(pair.target_lang) for pair in list_user_pairs(user.id))
+    target = " or ".join(targets)
     waiting = _waiting_persona_names(user)
     if waiting:
         who = _join_names(waiting)

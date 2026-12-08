@@ -13,7 +13,9 @@ _PROACTIVE_CANDIDATE_COUNT = 4
 
 
 def is_first_conversation(user: User) -> bool:
-    return len(list_conversations(user.id)) == 0
+    """In the pair they're on: each pair starts afresh (an absolute beginner's first conversation in it
+    goes to the teacher)."""
+    return len(list_conversations(user.id, (user.native_lang, user.target_lang))) == 0
 
 
 def select_persona(user: User) -> Persona:

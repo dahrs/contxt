@@ -10,6 +10,8 @@
     </a>
   </header>
 
+  {% include "_language_tabs.html" %}
+
   <h1 class="page-title">Your conversations</h1>
   <div class="header-actions">
     <form method="post" action="/chat/new"><button type="submit">New conversation</button></form>
@@ -42,7 +44,7 @@
     </li>
     {% else %}
     <li class="empty">
-      <strong>No conversations yet.</strong>
+      <strong>No conversations in {{ language }} yet.</strong>
       Start one with <em>New conversation</em> - someone who shares your interests will text you first.
       Stuck on something? <em>Ask the teacher</em>, who can explain in your own language.
     </li>

@@ -19,21 +19,34 @@ READING_HELP_OFF = "off"
 
 
 class User(BaseModel):
+    """A learner, as a learner of one of their language pairs (`native_lang` -> `target_lang`, with that
+    pair's settings) - the one they're on, unless loaded for a given pair (app.db.users.get_user_for_pair)."""
+
     id: int
     username: str
     password_hash: str
     display_name: str
     native_lang: str
     target_lang: str
-    is_absolute_beginner: bool
+    is_absolute_beginner: bool  # per pair
     email: str | None
     last_proactive_sent_at: str | None
-    reading_help: str | None  # None: the pair's default; 'off'; or a ReadingHelpOption key
+    reading_help: str | None  # per pair. None: the pair's default; 'off'; or a ReadingHelpOption key
     reminder_enabled: bool
     reminder_time: str
     timezone: str
     last_reminder_on: str | None
     created_at: str
+
+
+class UserPair(BaseModel):
+    """One language pair a learner learns."""
+
+    native_lang: str
+    target_lang: str
+    is_absolute_beginner: bool
+    reading_help: str | None
+    added_at: str
 
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -126,6 +139,7 @@ class Conversation(BaseModel):
     id: int
     user_id: int
     persona_id: int
+    native_lang: str  # of the learner's pair; the target is the persona's language
     topic: str
     claude_session_id: str | None
     target_item_ids: list[int]

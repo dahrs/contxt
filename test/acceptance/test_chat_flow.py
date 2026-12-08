@@ -6,7 +6,9 @@ from fastapi.testclient import TestClient
 import app.conversation.replies as replies_module
 from app.conversation.signals import ItemOutcomeEntry, SpeakerCheck, TurnJudgement
 from app.db.conversations import add_message, claim_reply, create_conversation, get_conversation, get_messages
-from app.db.memory import get_state
+from app.db.memory import get_state, upsert_state
+from app.db.models import UserItemState
+from app.db.persona_memory import get_memory, upsert_memory
 from app.db.reading_help import save_help_options
 from app.llm.client import LLMError
 from app.persona.generation import _GeneratedPersona, _GeneratedPersonas
@@ -363,3 +365,75 @@ def test__the_thread_carries_the_current_subject_for_the_header(
     )
 
     assert 'data-topic="history"' in client.get(f"/chat/{conversation_id}/thread").text
+
+
+def test__deleting_a_conversation_asks_first_then_removes_it_and_keeps_progress(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    user = make_user()
+    camille = make_persona(name="Camille")
+    milestone = make_milestone()
+    item = make_item(milestone)
+    conversation = create_conversation(user.id, camille.id, "travel", [item.id])
+    add_message(conversation.id, "assistant", "Bonjour !")
+    upsert_state(
+        UserItemState(
+            user_id=user.id, item_id=item.id, fsrs_card_json="{}", reps=1, lapses=0, last_reviewed_at=None,
+            due_at="2030-01-01T00:00:00+00:00",
+        )
+    )  # fmt: skip
+    upsert_memory(user.id, camille.id, "lives in Lyon", last_summarized_message_id=0)
+    login(client)
+
+    assert f'href="/chat/{conversation.id}/delete"' in client.get(f"/chat/{conversation.id}").text
+    confirm = client.get(f"/chat/{conversation.id}/delete")
+    assert "Delete your conversation with Camille?" in confirm.text
+    assert 'name="forget"' in confirm.text
+
+    response = client.post(f"/chat/{conversation.id}/delete", follow_redirects=False)
+
+    assert response.headers["location"] == "/chat"
+    assert get_conversation(conversation.id) is None
+    assert "Bonjour !" not in client.get("/chat").text
+    assert get_state(user.id, item.id) is not None
+    assert get_memory(user.id, camille.id).summary == "lives in Lyon"
+
+
+def test__deleting_a_conversation_can_make_the_persona_forget_the_learner(client: TestClient) -> None:
+    user = make_user()
+    camille = make_persona(name="Camille")
+    conversation = create_conversation(user.id, camille.id, "travel", [])
+    upsert_memory(user.id, camille.id, "lives in Lyon", last_summarized_message_id=0)
+    login(client)
+
+    client.post(f"/chat/{conversation.id}/delete", data={"forget": "true"})
+
+    assert get_conversation(conversation.id) is None
+    assert get_memory(user.id, camille.id).summary == ""
+
+
+def test__someone_elses_conversation_cant_be_deleted(client: TestClient) -> None:
+    other = make_user(username="bob")
+    conversation = create_conversation(other.id, make_persona().id, "travel", [])
+    make_user()
+    login(client)
+
+    assert client.get(f"/chat/{conversation.id}/delete", follow_redirects=False).headers["location"] == "/chat"
+    client.post(f"/chat/{conversation.id}/delete", data={"forget": "true"})
+
+    assert get_conversation(conversation.id) is not None
+
+
+def test__asking_the_teacher_after_deleting_their_thread_starts_a_new_one(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    make_persona()
+    make_persona(name="Sensei", is_beginner_teacher=True)
+    make_user()
+    login(client)
+    first = _conversation_id(client.post("/chat/teacher", follow_redirects=False).headers["location"])
+
+    client.post(f"/chat/{first}/delete")
+    second = _conversation_id(client.post("/chat/teacher", follow_redirects=False).headers["location"])
+
+    assert second != first and get_conversation(second) is not None

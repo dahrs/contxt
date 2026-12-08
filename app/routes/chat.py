@@ -10,6 +10,7 @@ from app.conversation.replies import elapsed_since, open_conversation, schedule_
 from app.conversation.session_plan import prepare_curriculum
 from app.db.conversations import (
     add_message,
+    delete_conversation,
     get_conversation,
     get_last_messages,
     get_messages,
@@ -17,12 +18,18 @@ from app.db.conversations import (
     list_conversations,
 )
 from app.db.models import Conversation, Persona, User
+from app.db.persona_memory import forget_learner
 from app.db.personas import get_beginner_teacher_persona, get_persona
+from app.db.users import get_user_for_pair, switch_pair
+from app.languages import language_name
+from app.logging import get_logger
 from app.persona.availability import ensure_beginner_teacher, ensure_regular_roster
 from app.persona.selection import is_free_now, select_persona
 from app.readings.fill import request_readings
 from app.routes.display import avatar_for, thread_entries
+from app.routes.languages import pair_tabs
 
+log = get_logger(__name__)
 router = APIRouter()
 templates = Jinja2Templates(directory="frontend/templates")
 
@@ -50,16 +57,27 @@ def _persona_name(persona: Persona | None) -> str:
 @router.get("/chat")
 def chat_index(request: Request, user: User = Depends(require_user)) -> Response:
     if not ensure_regular_roster(user.target_lang):
-        return templates.TemplateResponse(request, "generating.html", {})
+        return templates.TemplateResponse(
+            request,
+            "generating.html",
+            {"language": language_name(user.target_lang), "pairs": pair_tabs(user, set())},
+        )
     prepare_curriculum(user)
 
+    # Every pair's conversations, to mark the other pairs where it's the learner's turn.
     conversations = list_conversations(user.id)
     last_messages = get_last_messages([c.id for c in conversations])
     personas = {persona_id: get_persona(persona_id) for persona_id in {c.persona_id for c in conversations}}
+    current_ids = {c.id for c in list_conversations(user.id, (user.native_lang, user.target_lang))}
+    waiting_pairs: set[tuple[str, str]] = set()
     rows = []
     for conversation in conversations:
         persona = personas.get(conversation.persona_id)
         last = last_messages.get(conversation.id)
+        if persona is None or conversation.id not in current_ids:
+            if persona is not None and last is not None and last.role == "assistant":
+                waiting_pairs.add((conversation.native_lang, persona.target_lang))
+            continue
         if conversation.reply_status == "pending":
             preview = "typing…"
         elif last is None:
@@ -83,12 +101,19 @@ def chat_index(request: Request, user: User = Depends(require_user)) -> Response
             }
         )
 
-    friends = [p for p in personas.values() if p is not None and not p.is_beginner_teacher]
+    friends = [
+        p
+        for p in (personas.get(c.persona_id) for c in conversations if c.id in current_ids)
+        if p is not None and not p.is_beginner_teacher
+    ]
+    friends = list({p.id: p for p in friends}.values())
     return templates.TemplateResponse(
         request,
         "chat_index.html",
         {
             "rows": rows,
+            "pairs": pair_tabs(user, waiting_pairs),
+            "language": language_name(user.target_lang),
             "refresh_soon": any(row["pending"] for row in rows),
             "available_now": sorted(p.name for p in friends if is_free_now(p)),
             "probably_busy": sorted(p.name for p in friends if not is_free_now(p)),
@@ -113,7 +138,7 @@ def chat_teacher(user: User = Depends(require_user)) -> RedirectResponse:
     teacher = get_beginner_teacher_persona(user.target_lang)
     if teacher is None:
         return _redirect("/chat")
-    existing = get_most_recent_conversation_with_persona(user.id, teacher.id)
+    existing = get_most_recent_conversation_with_persona(user.id, teacher.id, native_lang=user.native_lang)
     if existing is not None:
         return _redirect(f"/chat/{existing.id}")
     conversation = open_conversation(user, teacher)
@@ -129,13 +154,21 @@ def _persona_status(persona: Persona | None) -> str:
     return "around now" if is_free_now(persona) else "probably busy"
 
 
-def _thread_context(conversation: Conversation, user: User) -> dict[str, object]:
-    help_option, readings_pending = request_readings(conversation, user)
+def _learner(user: User, conversation: Conversation, persona: Persona | None) -> User:
+    """The user as a learner of the conversation's pair (its reading help, ...)."""
+    if persona is None or (conversation.native_lang, persona.target_lang) == (user.native_lang, user.target_lang):
+        return user
+    return get_user_for_pair(user.id, conversation.native_lang, persona.target_lang) or user
+
+
+def _thread_context(conversation: Conversation, user: User, persona: Persona | None) -> dict[str, object]:
+    learner = _learner(user, conversation, persona)
+    help_option, readings_pending = request_readings(conversation, learner)
     messages = get_messages(conversation.id, help_option.key if help_option is not None else None)
     return {
         "conversation": conversation,
         "entries": thread_entries(messages, user.timezone),
-        "persona_name": _persona_name(get_persona(conversation.persona_id)),
+        "persona_name": _persona_name(persona),
         "readings_pending": readings_pending,
     }
 
@@ -146,11 +179,14 @@ def chat_view(request: Request, conversation_id: int, user: User = Depends(requi
     if conversation is None:
         return _redirect("/chat")
     persona = get_persona(conversation.persona_id)
+    if persona is not None and (conversation.native_lang, persona.target_lang) != (user.native_lang, user.target_lang):
+        # Opened from elsewhere (a link, the back button): going back leads to this pair's list.
+        switch_pair(user.id, conversation.native_lang, persona.target_lang)
     return templates.TemplateResponse(
         request,
         "chat.html",
         {
-            **_thread_context(conversation, user),
+            **_thread_context(conversation, user, persona),
             "avatar": avatar_for(_persona_name(persona)),
             "persona_status": _persona_status(persona),
             "max_length": MAX_MESSAGE_LENGTH,
@@ -164,7 +200,9 @@ def chat_thread(request: Request, conversation_id: int, user: User = Depends(req
     conversation = _owned_conversation(conversation_id, user)
     if conversation is None:
         return Response(status_code=404)
-    return templates.TemplateResponse(request, "_thread.html", _thread_context(conversation, user))
+    return templates.TemplateResponse(
+        request, "_thread.html", _thread_context(conversation, user, get_persona(conversation.persona_id))
+    )
 
 
 @router.post("/chat/{conversation_id}/message")
@@ -189,3 +227,41 @@ def chat_retry(request: Request, conversation_id: int, user: User = Depends(requ
     if conversation.reply_status == "failed":
         schedule_reply(conversation_id)
     return Response(status_code=204) if _is_fetch(request) else _redirect(f"/chat/{conversation_id}")
+
+
+@router.get("/chat/{conversation_id}/delete")
+def chat_delete_confirm(request: Request, conversation_id: int, user: User = Depends(require_user)) -> Response:
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return _redirect("/chat")
+    persona = get_persona(conversation.persona_id)
+    return templates.TemplateResponse(
+        request,
+        "delete_conversation.html",
+        {
+            "conversation": conversation,
+            "persona_name": _persona_name(persona),
+            "avatar": avatar_for(_persona_name(persona)),
+            "is_teacher": persona is not None and persona.is_beginner_teacher,
+        },
+    )
+
+
+@router.post("/chat/{conversation_id}/delete")
+def chat_delete(conversation_id: int, forget: bool = Form(False), user: User = Depends(require_user)) -> Response:
+    """Deletes the conversation; the learner's progress stays. With `forget`, the persona's memory of
+    the learner is emptied too."""
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return _redirect("/chat")
+    delete_conversation(conversation.id)
+    if forget:
+        forget_learner(user.id, conversation.persona_id)
+    log.info(
+        "user %s deleted conversation %s with persona %s%s",
+        user.id,
+        conversation.id,
+        conversation.persona_id,
+        " and made the persona forget them" if forget else "",
+    )
+    return _redirect("/chat")

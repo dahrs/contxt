@@ -30,7 +30,7 @@ def test__settings_page_shows_the_current_values(client: TestClient) -> None:
 
     assert page.status_code == 200
     assert 'value="alice@example.com"' in page.text and 'value="12:00"' in page.text
-    assert "English → Japanese" in page.text
+    assert "Reading help for English → Japanese" in page.text
     # The pair's options, with its default picked until the learner chooses.
     assert 'value="kana" checked' in page.text
     assert 'value="romaji">' in page.text and 'value="ipa">' in page.text and 'value="off">' in page.text

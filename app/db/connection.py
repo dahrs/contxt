@@ -144,6 +144,48 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 5;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- A learner can learn several languages: per-language settings move to user_languages, and
+    -- users.target_lang becomes the language they're currently on.
+    CREATE TABLE IF NOT EXISTS user_languages (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_lang TEXT NOT NULL,
+        is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
+        reading_help TEXT,
+        added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (user_id, target_lang)
+    );
+    INSERT INTO user_languages (user_id, target_lang, is_absolute_beginner, reading_help, added_at)
+        SELECT id, target_lang, is_absolute_beginner, reading_help, created_at FROM users;
+    ALTER TABLE users DROP COLUMN is_absolute_beginner;
+    ALTER TABLE users DROP COLUMN reading_help;
+    PRAGMA user_version = 6;
+    COMMIT;
+    """,
+    """
+    BEGIN;
+    -- What a learner learns is a language pair, not just a target: French -> Japanese and English ->
+    -- Japanese are two profiles. Conversations record the pair's native language (the target is the
+    -- persona's), and users.native_lang/target_lang become the pair they're on.
+    CREATE TABLE IF NOT EXISTS user_pairs (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        native_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
+        reading_help TEXT,
+        added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (user_id, native_lang, target_lang)
+    );
+    INSERT INTO user_pairs (user_id, native_lang, target_lang, is_absolute_beginner, reading_help, added_at)
+        SELECT l.user_id, u.native_lang, l.target_lang, l.is_absolute_beginner, l.reading_help, l.added_at
+        FROM user_languages l JOIN users u ON u.id = l.user_id;
+    DROP TABLE user_languages;
+    ALTER TABLE conversations ADD COLUMN native_lang TEXT NOT NULL DEFAULT '';
+    UPDATE conversations SET native_lang = (SELECT native_lang FROM users WHERE users.id = conversations.user_id);
+    PRAGMA user_version = 7;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

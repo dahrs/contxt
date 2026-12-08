@@ -17,7 +17,7 @@
       <legend>Profile</legend>
       <dl class="setting-info">
         <div><dt>Username</dt><dd>{{ user.username }}</dd></div>
-        <div><dt>Learning</dt><dd>{{ languages }}</dd></div>
+        <div><dt>Learning</dt><dd>{{ learning|join(", ") }} · <a href="/languages/add">Add a language</a></dd></div>
       </dl>
       <label>Display name
         <span class="hint">What the personas call you.</span>
@@ -48,11 +48,11 @@
     </fieldset>
 
     <fieldset>
-      <legend>Reading help</legend>
+      <legend>Reading help for {{ languages }}</legend>
       {% if reading_options is none %}
       <p class="setting-info">Working out which kinds of reading help suit {{ languages }} - reload this page in a minute.</p>
       {% else %}
-      <p class="hint">Shown with your conversation partners' messages, to help you read and pronounce them.</p>
+      <p class="hint">Shown with your conversation partners' messages, to help you read and pronounce them.{% if learning|length > 1 %} Each language pair has its own: switch on the conversation list to set another's.{% endif %}</p>
       <div class="choice-list">
         {% for option in reading_options %}
         <label class="choice">

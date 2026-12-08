@@ -5,9 +5,14 @@ from datetime import UTC, datetime
 from app.config import settings
 from app.conversation.replies import elapsed_since, open_conversation, run_reply_job
 from app.db.connection import init_db
-from app.db.conversations import claim_reply, get_conversation, list_conversations
+from app.db.conversations import (
+    claim_reply,
+    get_conversation,
+    get_most_recent_conversation_with_persona,
+    list_conversations,
+)
 from app.db.models import User
-from app.db.users import list_all_users, set_last_proactive_sent_at
+from app.db.users import get_user_for_pair, list_all_users, set_last_proactive_sent_at
 from app.logging import configure_logging, get_logger
 from app.persona.selection import select_proactive_persona
 
@@ -25,7 +30,13 @@ def _reach_out(user: User) -> bool:
     persona = select_proactive_persona(user)
     if persona is None:
         return False  # nobody in their top circle is free this hour - expected
-    conversation = open_conversation(user, persona, is_proactive=True)
+    # The persona may belong to another of the learner's pairs than the one they're on: the one they
+    # last talked in.
+    last = get_most_recent_conversation_with_persona(user.id, persona.id)
+    learner = get_user_for_pair(user.id, last.native_lang, persona.target_lang) if last is not None else None
+    if learner is None:
+        raise LookupError(f"user {user.id} has no pair to talk to persona {persona.id} in")
+    conversation = open_conversation(learner, persona, is_proactive=True)
     if claim_reply(conversation.id):
         run_reply_job(conversation.id)
     delivered = get_conversation(conversation.id)

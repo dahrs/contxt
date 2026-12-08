@@ -4,7 +4,7 @@ import sqlite3
 
 from app.config import settings
 from app.db.connection import get_connection
-from app.db.models import User, UserSettings
+from app.db.models import User, UserPair, UserSettings
 
 # A new user has no conversation history yet to infer real interests from (see
 # app.persona.memory.sync_after_conversation, the only other writer of interests) - select_topic
@@ -13,14 +13,22 @@ from app.db.models import User, UserSettings
 _DEFAULT_INTERESTS: dict[str, float] = {"travel": 1.0, "food": 1.0, "movies": 1.0, "music": 1.0, "daily life": 1.0}
 
 
+# A user row joined with one of their language pairs: the one they're on, or a given one.
+_USER_AS_LEARNER = (
+    "SELECT u.*, l.native_lang AS learning_native, l.target_lang AS learning_target, l.is_absolute_beginner, "
+    "l.reading_help FROM users u JOIN user_pairs l ON l.user_id = u.id"
+)
+_CURRENT_PAIR = " AND l.native_lang = u.native_lang AND l.target_lang = u.target_lang"
+
+
 def _row_to_user(row: sqlite3.Row) -> User:
     return User(
         id=row["id"],
         username=row["username"],
         password_hash=row["password_hash"],
         display_name=row["display_name"],
-        native_lang=row["native_lang"],
-        target_lang=row["target_lang"],
+        native_lang=row["learning_native"],
+        target_lang=row["learning_target"],
         is_absolute_beginner=bool(row["is_absolute_beginner"]),
         email=row["email"],
         last_proactive_sent_at=row["last_proactive_sent_at"],
@@ -44,13 +52,17 @@ def create_user(
 ) -> User:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO users (username, password_hash, display_name, native_lang, target_lang, "
-            "is_absolute_beginner, email) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (username, password_hash, display_name, native_lang, target_lang, is_absolute_beginner, email),
+            "INSERT INTO users (username, password_hash, display_name, native_lang, target_lang, email) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (username, password_hash, display_name, native_lang, target_lang, email),
         )
         user_id = cur.lastrowid
-    if user_id is None:
-        raise RuntimeError("insert into users did not return a row id")
+        if user_id is None:
+            raise RuntimeError("insert into users did not return a row id")
+        conn.execute(
+            "INSERT INTO user_pairs (user_id, native_lang, target_lang, is_absolute_beginner) VALUES (?, ?, ?, ?)",
+            (user_id, native_lang, target_lang, is_absolute_beginner),
+        )
     user = get_user_by_id(user_id)
     if user is None:
         raise RuntimeError(f"failed to read back newly created user {user_id}")
@@ -60,14 +72,68 @@ def create_user(
 
 def get_user_by_username(username: str) -> User | None:
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        row = conn.execute(f"{_USER_AS_LEARNER}{_CURRENT_PAIR} WHERE u.username = ?", (username,)).fetchone()
     return _row_to_user(row) if row is not None else None
 
 
 def get_user_by_id(user_id: int) -> User | None:
+    """The learner as a learner of the pair they're on."""
     with get_connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        row = conn.execute(f"{_USER_AS_LEARNER}{_CURRENT_PAIR} WHERE u.id = ?", (user_id,)).fetchone()
     return _row_to_user(row) if row is not None else None
+
+
+def get_user_for_pair(user_id: int, native_lang: str, target_lang: str) -> User | None:
+    """The learner as a learner of that pair, whichever pair they're on - for work on a conversation in
+    it. None if they don't learn it."""
+    with get_connection() as conn:
+        row = conn.execute(
+            f"{_USER_AS_LEARNER} AND l.native_lang = ? AND l.target_lang = ? WHERE u.id = ?",
+            (native_lang, target_lang, user_id),
+        ).fetchone()
+    return _row_to_user(row) if row is not None else None
+
+
+def list_user_pairs(user_id: int) -> list[UserPair]:
+    """In the order they were added."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM user_pairs WHERE user_id = ? ORDER BY added_at, rowid", (user_id,)
+        ).fetchall()
+    return [
+        UserPair(
+            native_lang=row["native_lang"],
+            target_lang=row["target_lang"],
+            is_absolute_beginner=bool(row["is_absolute_beginner"]),
+            reading_help=row["reading_help"],
+            added_at=row["added_at"],
+        )
+        for row in rows
+    ]
+
+
+def add_user_pair(user_id: int, native_lang: str, target_lang: str, *, is_absolute_beginner: bool) -> None:
+    """Raises ValueError if they already learn that pair."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO user_pairs (user_id, native_lang, target_lang, is_absolute_beginner) "
+            "VALUES (?, ?, ?, ?)",
+            (user_id, native_lang, target_lang, is_absolute_beginner),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(f"user {user_id} already learns {native_lang!r} -> {target_lang!r}")
+
+
+def switch_pair(user_id: int, native_lang: str, target_lang: str) -> None:
+    """Puts the learner on another of their pairs. Raises ValueError if they don't learn it."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE users SET native_lang = ?, target_lang = ? WHERE id = ? AND EXISTS "
+            "(SELECT 1 FROM user_pairs WHERE user_id = ? AND native_lang = ? AND target_lang = ?)",
+            (native_lang, target_lang, user_id, user_id, native_lang, target_lang),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(f"user {user_id} doesn't learn {native_lang!r} -> {target_lang!r}")
 
 
 def set_interests(user_id: int, topics_with_weight: dict[str, float]) -> None:
@@ -87,7 +153,7 @@ def get_interests(user_id: int) -> dict[str, float]:
 
 def list_all_users() -> list[User]:
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM users").fetchall()
+        rows = conn.execute(f"{_USER_AS_LEARNER}{_CURRENT_PAIR} ORDER BY u.id").fetchall()
     return [_row_to_user(row) for row in rows]
 
 
@@ -97,22 +163,27 @@ def set_last_proactive_sent_at(user_id: int, timestamp: str) -> None:
 
 
 def update_user_settings(user_id: int, changes: UserSettings, *, skip_reminder_on: str | None = None) -> None:
-    """Saves what the learner can change in Settings. `skip_reminder_on` (a local date) marks that
-    day's reminder as done, so a reminder time moved to earlier today doesn't fire straight away."""
+    """Saves what the learner can change in Settings - the reading help for the pair they're on.
+    `skip_reminder_on` (a local date) marks that day's reminder as done, so a reminder time moved to
+    earlier today doesn't fire straight away."""
     with get_connection() as conn:
         conn.execute(
             "UPDATE users SET display_name = ?, email = ?, reminder_enabled = ?, reminder_time = ?, timezone = ?, "
-            "reading_help = ?, last_reminder_on = COALESCE(?, last_reminder_on) WHERE id = ?",
+            "last_reminder_on = COALESCE(?, last_reminder_on) WHERE id = ?",
             (
                 changes.display_name,
                 changes.email,
                 changes.reminder_enabled,
                 changes.reminder_time,
                 changes.timezone,
-                changes.reading_help,
                 skip_reminder_on,
                 user_id,
             ),
+        )
+        conn.execute(
+            "UPDATE user_pairs SET reading_help = ? WHERE user_id = ? AND (native_lang, target_lang) = "
+            "(SELECT native_lang, target_lang FROM users WHERE id = ?)",
+            (changes.reading_help, user_id, user_id),
         )
 
 

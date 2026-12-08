@@ -6,9 +6,13 @@
   <div class="spinner" aria-hidden="true"></div>
   <h1 class="page-title">Setting things up</h1>
   <p>
-    This is the first time anyone's learned with your language pair here, so we're putting together a roster
+    This is the first time anyone's learned {{ language }} here, so we're putting together a roster
     of conversation partners for you now. This usually takes about 5-10 minutes.
   </p>
   <p class="hint">Feel free to close this page and come back in a bit - this page will also refresh itself automatically.</p>
+  {% if pairs|length > 1 %}
+  <p class="hint">Meanwhile, you can carry on with something else you're learning:</p>
+  {% include "_language_tabs.html" %}
+  {% endif %}
 </div>
 {% endblock %}

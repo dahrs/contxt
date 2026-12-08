@@ -65,6 +65,7 @@ def _conversation() -> Conversation:
         id=1,
         user_id=1,
         persona_id=1,
+        native_lang="eng",
         topic="travel",
         claude_session_id=None,
         target_item_ids=[],
@@ -78,13 +79,13 @@ def _conversation() -> Conversation:
 
 
 def test__is_first_conversation_true_when_none_exist(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
 
     assert is_first_conversation(_user()) is True
 
 
 def test__is_first_conversation_false_when_one_exists(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [_conversation()])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [_conversation()])
 
     assert is_first_conversation(_user()) is False
 
@@ -93,7 +94,7 @@ def test__select_persona_routes_absolute_beginner_first_conversation_to_beginner
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     beginner_teacher = _persona(99)
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "get_beginner_teacher_persona", lambda target_lang: beginner_teacher)
 
     assert select_persona(_user(is_absolute_beginner=True)) == beginner_teacher
@@ -101,7 +102,7 @@ def test__select_persona_routes_absolute_beginner_first_conversation_to_beginner
 
 def test__select_persona_falls_back_to_roster_when_no_beginner_teacher_exists(monkeypatch: pytest.MonkeyPatch) -> None:
     roster_persona = _persona(1)
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "get_beginner_teacher_persona", lambda target_lang: None)
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [roster_persona])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: None)
@@ -111,7 +112,7 @@ def test__select_persona_falls_back_to_roster_when_no_beginner_teacher_exists(mo
 
 def test__select_persona_non_beginner_ignores_beginner_teacher_entirely(monkeypatch: pytest.MonkeyPatch) -> None:
     roster_persona = _persona(1)
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [roster_persona])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: None)
 
@@ -124,7 +125,7 @@ def test__select_persona_non_beginner_ignores_beginner_teacher_entirely(monkeypa
 
 
 def test__select_persona_raises_when_roster_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: None)
 
@@ -134,7 +135,7 @@ def test__select_persona_raises_when_roster_is_empty(monkeypatch: pytest.MonkeyP
 
 def test__select_persona_excludes_most_recently_used_persona(monkeypatch: pytest.MonkeyPatch) -> None:
     recent, other = _persona(1), _persona(2)
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [recent, other])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: recent.id)
 
@@ -145,7 +146,7 @@ def test__select_persona_falls_back_to_full_roster_if_only_candidate_is_most_rec
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     only_persona = _persona(1)
-    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id: [])
+    monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [only_persona])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: only_persona.id)
 

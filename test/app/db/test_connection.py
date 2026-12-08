@@ -8,6 +8,7 @@ from app.config import settings
 from app.db.connection import SCHEMA_VERSION, init_db
 from app.db.conversations import get_conversation, list_conversations
 from app.db.skills import list_skill_items
+from app.db.users import get_user_by_id, list_user_pairs
 
 _V0_SCHEMA = (Path(__file__).parents[2] / "fixtures" / "schema_v0.sql").read_text()
 
@@ -86,3 +87,20 @@ def test__migration_from_v0_tracks_what_was_already_answered() -> None:
     assert answered is not None and unanswered is not None
     assert (answered.answered_through_message_id, answered.reply_status) == (2, "idle")
     assert (unanswered.answered_through_message_id, unanswered.reply_status) == (0, "pending")
+
+
+def test__migration_from_v0_keeps_the_learners_pair_as_their_first_and_current_one() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    user = get_user_by_id(1)
+    assert user is not None
+    assert (user.native_lang, user.target_lang, user.is_absolute_beginner, user.reading_help) == (
+        "fra",
+        "jpn",
+        False,
+        None,
+    )
+    assert [(pair.native_lang, pair.target_lang) for pair in list_user_pairs(1)] == [("fra", "jpn")]
+    assert {c.native_lang for c in list_conversations(1)} == {"fra"}

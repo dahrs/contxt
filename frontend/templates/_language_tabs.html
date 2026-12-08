@@ -1,0 +1,13 @@
+<form method="post" action="/languages/switch" class="language-tabs" aria-label="What you're learning">
+  {% for pair in pairs %}
+  {% if pair.current %}
+  <span class="language-tab current" aria-current="true">{{ pair.name }}</span>
+  {% else %}
+  <button type="submit" name="pair" value="{{ pair.key }}" class="language-tab" title="Switch to {{ pair.name }}">
+    {{- pair.name -}}
+    {% if pair.waiting %}<span class="turn-dot" title="Someone's waiting for your reply"><span class="visually-hidden">(someone's waiting for your reply)</span></span>{% endif %}
+  </button>
+  {% endif %}
+  {% endfor %}
+  <a href="/languages/add" class="language-tab add">+ Add a language</a>
+</form>

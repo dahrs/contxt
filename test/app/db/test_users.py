@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import pytest
+
 from app.config import settings
 from app.db.models import UserSettings
 from app.db.users import (
+    add_user_pair,
     claim_daily_reminder,
     create_user,
     get_interests,
     get_user_by_id,
     get_user_by_username,
+    get_user_for_pair,
     list_all_users,
+    list_user_pairs,
     set_interests,
     set_last_proactive_sent_at,
+    switch_pair,
     update_user_settings,
 )
 
@@ -125,3 +131,81 @@ def test__claim_daily_reminder_succeeds_once_per_local_date() -> None:
     assert claim_daily_reminder(user.id, "2026-12-04")
     assert not claim_daily_reminder(user.id, "2026-12-04")
     assert claim_daily_reminder(user.id, "2026-12-05")
+
+
+def _settings(reading_help: str | None) -> UserSettings:
+    return UserSettings(
+        display_name="Kim",
+        email=None,
+        reminder_enabled=True,
+        reminder_time="12:00",
+        timezone="UTC",
+        reading_help=reading_help,
+    )
+
+
+def test__a_new_user_learns_their_signup_pair() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn", is_absolute_beginner=True)
+
+    [pair] = list_user_pairs(user.id)
+    assert (pair.native_lang, pair.target_lang, pair.is_absolute_beginner, pair.reading_help) == (
+        "eng",
+        "jpn",
+        True,
+        None,
+    )
+
+
+def test__add_user_pair_keeps_the_current_one_until_switching() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "fra", "jpn")
+
+    add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=True)
+
+    assert [(p.native_lang, p.target_lang) for p in list_user_pairs(user.id)] == [("fra", "jpn"), ("eng", "jpn")]
+    assert get_user_by_id(user.id).native_lang == "fra"  # type: ignore[union-attr]
+    switch_pair(user.id, "eng", "jpn")
+    switched = get_user_by_id(user.id)
+    assert switched is not None
+    assert (switched.native_lang, switched.target_lang, switched.is_absolute_beginner) == ("eng", "jpn", True)
+
+
+def test__add_user_pair_refuses_one_already_learned() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+
+    with pytest.raises(ValueError):
+        add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=False)
+
+
+def test__switch_pair_refuses_one_not_learned() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+
+    with pytest.raises(ValueError):
+        switch_pair(user.id, "fra", "jpn")
+    current = get_user_by_id(user.id)
+    assert current is not None and (current.native_lang, current.target_lang) == ("eng", "jpn")
+
+
+def test__reading_help_is_saved_for_the_current_pair_only() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+    add_user_pair(user.id, "fra", "jpn", is_absolute_beginner=False)
+
+    update_user_settings(user.id, _settings("romaji"))
+    switch_pair(user.id, "fra", "jpn")
+    update_user_settings(user.id, _settings("french-spelling"))
+
+    assert get_user_for_pair(user.id, "eng", "jpn").reading_help == "romaji"  # type: ignore[union-attr]
+    assert get_user_for_pair(user.id, "fra", "jpn").reading_help == "french-spelling"  # type: ignore[union-attr]
+
+
+def test__get_user_for_pair_is_none_for_a_pair_not_learned() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+
+    assert get_user_for_pair(user.id, "fra", "jpn") is None
+    assert get_user_for_pair(user.id, "eng", "jpn") == get_user_by_id(user.id)
+
+
+def test__list_all_users_gives_each_learner_once_as_of_their_current_language() -> None:
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
+    add_user_pair(user.id, "eng", "fra", is_absolute_beginner=False)
+
+    assert [(u.id, u.target_lang) for u in list_all_users()] == [(user.id, "jpn")]

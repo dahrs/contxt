@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}contxt - add a language{% endblock %}
+{% block content %}
+<div class="list-card settings-card narrow-card">
+  <header class="app-bar">
+    <a href="/chat" class="icon-button" aria-label="Back to conversations" title="Back to conversations">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </a>
+    <h1 class="app-bar-title">Add a language</h1>
+  </header>
+
+  {% if error %}<p class="flash flash-error" role="alert">{{ error }}</p>{% endif %}
+
+  <p class="hint">
+    You're learning {{ learning|join(", ") }}. Each language pair gets its own conversations, progress
+    and reading help - pick the language you'd like explanations in, too. Switch between them at the top
+    of your conversation list.
+  </p>
+
+  <form method="post" action="/languages/add" class="stack">
+    <div class="setting-row">
+      <label class="grow">I speak
+        <select name="native_lang" required>
+          {% for code, name in languages %}
+          <option value="{{ code }}"{% if form.native_lang == code %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="grow">I'm learning
+        <select name="target_lang" required>
+          <option value="" disabled{% if not form.target_lang %} selected{% endif %}>Choose a language…</option>
+          {% for code, name in languages %}
+          <option value="{{ code }}"{% if form.target_lang == code %} selected{% endif %}>{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <label class="checkbox"><input type="checkbox" name="absolute_beginner" value="true"{% if form.absolute_beginner %} checked{% endif %}> I'm a complete beginner in this language</label>
+    <p class="hint">A complete beginner's first conversation is with a teacher who can explain things in the language you speak.</p>
+    <button type="submit">Start learning</button>
+  </form>
+</div>
+{% endblock %}

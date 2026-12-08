@@ -31,6 +31,15 @@ every model call (no API key).
   standing thread keep teaching. The same judge call tracks the subject: a conversation starts around one
   of the learner's interests (the label next to the persona's name), and when the learner moves it
   elsewhere, the label follows and the persona is told to go along rather than steer back.
+- **Several language pairs** (`app/routes/languages.py`): a learner can add any pair of languages the
+  app knows - French -> Japanese and English -> Japanese are two pairs, as is English -> Spanish. Each
+  pair has its own conversations, curriculum progress, beginner setting, reading help and teacher thread
+  (`user_pairs`; a conversation records its pair's native language, the target being its persona's).
+  Personas belong to a target language, so pairs with the same target share them, and a persona's
+  memory of the learner too. `users.native_lang`/`target_lang` are the pair they're on; the conversation
+  list shows only that pair's conversations, with a tab per pair to switch (a dot marks one where
+  someone's waiting). Work on a conversation (replies, reading help, proactive messages) always uses the
+  conversation's own pair, whichever one the learner is on.
 - **Reading help** (`app/readings/`): what helps depends on the language pair, so the options are
   generated once per pair by the model (`readings/options.py`) and the learner picks one in Settings, or
   none. For example: kana over kanji, romaji or IPA for Japanese; stress marks, a transliteration or IPA
@@ -45,6 +54,8 @@ every model call (no API key).
   script for the chat (optimistic send, Enter to send / Shift+Enter for a new line, polling while a reply
   is on its way). Full-screen on phones, light/dark following the system. The conversation list marks
   whose turn it is and who's around now; the chat groups messages by sender and day, with local times.
+  A conversation can be deleted (after a confirmation): its messages go, the learner's progress stays,
+  and optionally the persona forgets what it knew about them.
 - **Replies are background jobs** (`conversation/replies.py`): sending a message stores it and returns
   immediately. One job per conversation (claimed atomically in SQLite) writes the reply, retries a flaky
   model call, and picks up any messages sent meanwhile. The page shows "… is typing" and polls
@@ -56,7 +67,7 @@ every model call (no API key).
   back. A loop inside the web app checks every minute; each day's send is claimed in the database first,
   so it goes out once. One missed while the app was down still goes out within 3 hours.
 - **Settings** (`/settings`, `app/routes/settings.py`): display name, email, reminder on/off, time and
-  timezone, the reading help to show, and a "send me a test email" button.
+  timezone, the reading help for the current language, and a "send me a test email" button.
 
 ## Setup
 

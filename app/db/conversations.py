@@ -12,6 +12,7 @@ def _row_to_conversation(row: sqlite3.Row) -> Conversation:
         id=row["id"],
         user_id=row["user_id"],
         persona_id=row["persona_id"],
+        native_lang=row["native_lang"],
         topic=row["topic"],
         claude_session_id=row["claude_session_id"],
         target_item_ids=json.loads(row["target_item_ids_json"]),
@@ -48,15 +49,19 @@ def create_conversation(
     target_item_ids: list[int],
     engagement_topic_ids: list[int] | None = None,
     is_proactive: bool = False,
+    native_lang: str | None = None,
 ) -> Conversation:
+    """`native_lang`: of the learner's pair the conversation belongs to - the pair they're on if not given."""
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO conversations "
-            "(user_id, persona_id, topic, target_item_ids_json, engagement_topic_ids_json, is_proactive) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO conversations (user_id, persona_id, native_lang, topic, target_item_ids_json, "
+            "engagement_topic_ids_json, is_proactive) "
+            "VALUES (?, ?, COALESCE(?, (SELECT native_lang FROM users WHERE id = ?)), ?, ?, ?, ?)",
             (
                 user_id,
                 persona_id,
+                native_lang,
+                user_id,
                 topic,
                 json.dumps(target_item_ids),
                 json.dumps(engagement_topic_ids or []),
@@ -76,18 +81,28 @@ def get_conversation(conversation_id: int) -> Conversation | None:
     return _row_to_conversation(row) if row is not None else None
 
 
-def list_conversations(user_id: int) -> list[Conversation]:
-    """Most recently active first (latest message, or start time for a conversation with none yet)."""
+def list_conversations(user_id: int, pair: tuple[str, str] | None = None) -> list[Conversation]:
+    """Most recently active first (latest message, or start time for a conversation with none yet). Only
+    those of `pair` (native_lang, target_lang) if given, else of every pair."""
+    native_lang, target_lang = pair if pair is not None else (None, None)
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT c.* FROM conversations c
-            WHERE c.user_id = ?
+            SELECT c.* FROM conversations c JOIN personas p ON p.id = c.persona_id
+            WHERE c.user_id = ? AND (? IS NULL OR (c.native_lang = ? AND p.target_lang = ?))
             ORDER BY COALESCE((SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id), 0) DESC, c.id DESC
             """,
-            (user_id,),
+            (user_id, native_lang, native_lang, target_lang),
         ).fetchall()
     return [_row_to_conversation(row) for row in rows]
+
+
+def delete_conversation(conversation_id: int) -> None:
+    """Removes the conversation and its messages (with what hangs off them: readings, item events).
+    The learner's progress (user_item_state) isn't touched. A reply job still running on it finds it
+    gone and drops what it was writing."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
 
 
 def add_message(conversation_id: int, role: MessageRole, text: str) -> Message:
@@ -299,13 +314,15 @@ def get_recent_topics(user_id: int, limit: int = 5) -> list[str]:
     return [row["topic"] for row in rows]
 
 
-def get_recent_target_item_ids(user_id: int, conversation_limit: int) -> set[int]:
-    """Every item targeted by the user's `conversation_limit` most recent conversations."""
+def get_recent_target_item_ids(user_id: int, pair: tuple[str, str], conversation_limit: int) -> set[int]:
+    """Every item targeted by the user's `conversation_limit` most recent conversations of `pair`."""
+    native_lang, target_lang = pair
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT target_item_ids_json FROM conversations WHERE user_id = ? "
-            "ORDER BY started_at DESC, id DESC LIMIT ?",
-            (user_id, conversation_limit),
+            "SELECT c.target_item_ids_json FROM conversations c JOIN personas p ON p.id = c.persona_id "
+            "WHERE c.user_id = ? AND c.native_lang = ? AND p.target_lang = ? "
+            "ORDER BY c.started_at DESC, c.id DESC LIMIT ?",
+            (user_id, native_lang, target_lang, conversation_limit),
         ).fetchall()
     return {item_id for row in rows for item_id in json.loads(row["target_item_ids_json"])}
 
@@ -371,13 +388,15 @@ def get_persona_engagement_token_counts(user_id: int) -> dict[int, int]:
 
 
 def get_most_recent_conversation_with_persona(
-    user_id: int, persona_id: int, exclude_conversation_id: int | None = None
+    user_id: int, persona_id: int, exclude_conversation_id: int | None = None, native_lang: str | None = None
 ) -> Conversation | None:
+    """Only of the pair with that native language if `native_lang` is given (a persona speaks one target
+    language, but a learner may learn it from two native languages)."""
     with get_connection() as conn:
         row = conn.execute(
             "SELECT * FROM conversations WHERE user_id = ? AND persona_id = ? AND id != ? "
-            "ORDER BY started_at DESC, id DESC LIMIT 1",
-            (user_id, persona_id, exclude_conversation_id or 0),
+            "AND (? IS NULL OR native_lang = ?) ORDER BY started_at DESC, id DESC LIMIT 1",
+            (user_id, persona_id, exclude_conversation_id or 0, native_lang, native_lang),
         ).fetchone()
     return _row_to_conversation(row) if row is not None else None
 

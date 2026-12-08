@@ -8,6 +8,7 @@ from app.db.conversations import (
     claim_reply,
     count_user_messages,
     create_conversation,
+    delete_conversation,
     fail_reply,
     get_conversation,
     get_judged_item_ids,
@@ -292,14 +293,71 @@ def test__get_shown_item_ids_collects_exposures_from_this_conversation_only() ->
     assert get_shown_item_ids(here) == {first_item.id}
 
 
-def test__get_recent_target_item_ids_covers_only_the_latest_conversations() -> None:
+def test__get_recent_target_item_ids_covers_only_the_latest_conversations_of_that_pair() -> None:
     create_user("alice", "pw", "Alice", "eng", "fra")
     persona_id = _make_persona().id
     create_conversation(1, persona_id, "a", [1])
     create_conversation(1, persona_id, "b", [2])
     create_conversation(1, persona_id, "c", [3, 4])
+    create_conversation(1, _make_persona(target_lang="jpn").id, "d", [5])
+    create_conversation(1, persona_id, "e", [6], native_lang="spa")
 
-    assert get_recent_target_item_ids(1, 2) == {2, 3, 4}
+    assert get_recent_target_item_ids(1, ("eng", "fra"), 2) == {2, 3, 4}
+
+
+def test__list_conversations_can_keep_to_one_pair() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    camille = _make_persona()
+    french = create_conversation(1, camille.id, "a", []).id
+    japanese = create_conversation(1, _make_persona(target_lang="jpn").id, "b", []).id
+    french_from_spanish = create_conversation(1, camille.id, "c", [], native_lang="spa").id
+
+    assert [c.id for c in list_conversations(1, ("eng", "fra"))] == [french]
+    assert [c.id for c in list_conversations(1, ("eng", "jpn"))] == [japanese]
+    assert [c.id for c in list_conversations(1, ("spa", "fra"))] == [french_from_spanish]
+    assert {c.id for c in list_conversations(1)} == {french, japanese, french_from_spanish}
+
+
+def test__create_conversation_belongs_to_the_pair_the_learner_is_on_unless_told() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    persona_id = _make_persona().id
+
+    assert create_conversation(1, persona_id, "a", []).native_lang == "eng"
+    assert create_conversation(1, persona_id, "b", [], native_lang="spa").native_lang == "spa"
+
+
+def test__get_most_recent_conversation_with_persona_can_keep_to_one_native_language() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    persona_id = _make_persona().id
+    english = create_conversation(1, persona_id, "a", []).id
+    spanish = create_conversation(1, persona_id, "b", [], native_lang="spa").id
+
+    assert get_most_recent_conversation_with_persona(1, persona_id).id == spanish  # type: ignore[union-attr]
+    found = get_most_recent_conversation_with_persona(1, persona_id, native_lang="eng")
+    assert found is not None and found.id == english
+
+
+def test__delete_conversation_removes_it_and_its_messages_only() -> None:
+    doomed = _conversation()
+    kept = create_conversation(1, _make_persona().id, "cooking", []).id
+    message = add_message(doomed, "assistant", "Salut !")
+    set_message_readings(message.id, "ipa", [ReadingSpan(text="Salut", reading="saly")])
+    add_message(kept, "assistant", "Coucou")
+
+    delete_conversation(doomed)
+
+    assert get_conversation(doomed) is None
+    assert get_messages(doomed) == []
+    assert [m.text for m in get_messages(kept)] == ["Coucou"]
+
+
+def test__a_reply_for_a_deleted_conversation_is_dropped() -> None:
+    conversation_id = _conversation()
+    question = add_message(conversation_id, "user", "Ça va ?")
+    delete_conversation(conversation_id)
+
+    assert record_reply(conversation_id, "Oui !", question.id) is None
+    assert record_opening_message(conversation_id, "session", "Salut") is None
 
 
 def test__count_user_messages_ignores_persona_messages() -> None:

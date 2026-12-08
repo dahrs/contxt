@@ -6,14 +6,11 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     display_name TEXT NOT NULL,
+    -- The language pair the learner is on right now: one of their user_pairs.
     native_lang TEXT NOT NULL,
     target_lang TEXT NOT NULL,
-    is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
     email TEXT,
     last_proactive_sent_at TEXT,
-    -- Reading help shown over persona messages: NULL for the language pair's default, 'off', or a
-    -- reading_help_options key.
-    reading_help TEXT,
     -- Daily reminder email at reminder_time (HH:MM) in timezone (NULL: the server's default);
     -- last_reminder_on is the learner's local date of the last one, so it goes out once a day.
     reminder_enabled INTEGER NOT NULL DEFAULT 1,
@@ -21,6 +18,20 @@ CREATE TABLE IF NOT EXISTS users (
     timezone TEXT,
     last_reminder_on TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Every language pair a learner learns (French -> Japanese and English -> Japanese are two), with the
+-- settings that belong to it. A conversation belongs to a pair through its native_lang and its persona's
+-- target_lang; progress through the pair's skill items.
+-- reading_help: NULL for the language pair's default, 'off', or a reading_help_options key.
+CREATE TABLE IF NOT EXISTS user_pairs (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    native_lang TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
+    reading_help TEXT,
+    added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (user_id, native_lang, target_lang)
 );
 
 CREATE TABLE IF NOT EXISTS interests (
@@ -124,6 +135,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     persona_id INTEGER NOT NULL REFERENCES personas(id),
+    native_lang TEXT NOT NULL,  -- of the learner's pair; the target is the persona's language
     topic TEXT NOT NULL,
     claude_session_id TEXT,
     target_item_ids_json TEXT NOT NULL,

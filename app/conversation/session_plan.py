@@ -106,7 +106,9 @@ def select_target_items(user: User, *, exclude_ids: set[int], max_due: int, max_
     prepare_curriculum(user)
     progress = _progress(user)
     items_by_id = {item.id: item for item in progress.items}
-    recently_targeted = get_recent_target_item_ids(user.id, _ROTATION_CONVERSATIONS)
+    recently_targeted = get_recent_target_item_ids(
+        user.id, (user.native_lang, user.target_lang), _ROTATION_CONVERSATIONS
+    )
     due_ids = [
         state.item_id
         for state in get_due_items(user.id, datetime.now(UTC).isoformat())

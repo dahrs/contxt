@@ -41,7 +41,7 @@ from app.db.milestones import get_milestone
 from app.db.models import Conversation, Message, Milestone, Persona, SkillItem, User
 from app.db.personas import get_persona
 from app.db.skills import get_skill_items
-from app.db.users import get_interests, get_user_by_id
+from app.db.users import get_interests, get_user_for_pair
 from app.llm import get_llm_client
 from app.llm.client import LLMClient, LLMError
 from app.logging import get_logger
@@ -79,6 +79,7 @@ def open_conversation(user: User, persona: Persona, *, is_proactive: bool = Fals
         brief.target_item_ids,
         engagement_topic_ids=brief.engagement_topic_ids,
         is_proactive=is_proactive,
+        native_lang=user.native_lang,
     )
 
 
@@ -122,10 +123,16 @@ def run_reply_job(conversation_id: int) -> None:
 
 
 def _participants(conversation: Conversation) -> tuple[User, Persona]:
-    user = get_user_by_id(conversation.user_id)
+    """The learner as a learner of the conversation's pair - not necessarily the one they're on now."""
     persona = get_persona(conversation.persona_id)
-    if user is None or persona is None:
-        raise LookupError(f"conversation {conversation.id} references a missing user or persona")
+    if persona is None:
+        raise LookupError(f"conversation {conversation.id} references a missing persona")
+    user = get_user_for_pair(conversation.user_id, conversation.native_lang, persona.target_lang)
+    if user is None:
+        raise LookupError(
+            f"user {conversation.user_id} of conversation {conversation.id} doesn't learn "
+            f"{conversation.native_lang!r} -> {persona.target_lang!r}"
+        )
     return user, persona
 
 
