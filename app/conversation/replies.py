@@ -4,18 +4,20 @@ import time
 from datetime import UTC, datetime, timedelta
 from functools import partial
 
-from app.background import run_in_background
+from app.background import run_in_background, start_concurrently
 from app.config import settings
+from app.conversation.correction import MAX_EARLIER_NOTES, check_message
 from app.conversation.prompt import (
     OPENING_KICKOFF,
     PromptContext,
     build_proactive_kickoff_message,
+    build_resume_kickoff_message,
     build_system_prompt,
     build_turn_reminder,
 )
 from app.conversation.review import review_reply
 from app.conversation.session_plan import assess_learner, plan_session, select_target_items
-from app.conversation.signals import apply_outcomes, assess_turn, record_exposures
+from app.conversation.signals import TurnAssessment, apply_outcomes, assess_turn, record_exposures
 from app.db.conversations import (
     add_conversation_targets,
     claim_reply,
@@ -25,6 +27,7 @@ from app.db.conversations import (
     get_conversation,
     get_judged_item_ids,
     get_last_messages,
+    get_message_correction,
     get_messages,
     get_most_recent_conversation_with_persona,
     get_shown_item_ids,
@@ -33,12 +36,14 @@ from app.db.conversations import (
     record_opening_message,
     record_reply,
     release_reply_if_caught_up,
+    restart_conversation,
     set_conversation_topic,
+    set_message_correction,
 )
 from app.db.engagement import get_engagement_topics
 from app.db.memory import get_introduced_item_ids
 from app.db.milestones import get_milestone
-from app.db.models import Conversation, Message, Milestone, Persona, SkillItem, User
+from app.db.models import Conversation, Correction, Message, Milestone, Persona, SkillItem, User
 from app.db.personas import get_persona
 from app.db.skills import get_skill_items
 from app.db.users import get_interests, get_user_for_pair
@@ -69,8 +74,27 @@ def elapsed_since(timestamp: str | None, now: datetime | None = None) -> timedel
     return (now or datetime.now(UTC)) - datetime.fromisoformat(timestamp)
 
 
+# Messages of a thread picked back up that the persona's new session starts from.
+_RESUME_CONTEXT_MESSAGES = 12
+
+
 def open_conversation(user: User, persona: Persona, *, is_proactive: bool = False) -> Conversation:
-    """Creates the conversation with its brief; the opening message comes from the reply job."""
+    """The learner's thread with this persona in the pair they're on, given a new brief: created on first
+    contact, picked back up otherwise. The opening message comes from the reply job. A thread with a reply
+    already on its way is returned as it is."""
+    existing = get_most_recent_conversation_with_persona(user.id, persona.id, native_lang=user.native_lang)
+    if existing is not None:
+        brief = plan_session(user)
+        restarted = restart_conversation(
+            existing.id,
+            brief.topic,
+            brief.target_item_ids,
+            brief.engagement_topic_ids,
+            is_proactive=is_proactive,
+        )
+        if not restarted:
+            log.info("conversation %d already has a reply on its way; not picking it back up", existing.id)
+        return get_conversation(existing.id) or existing
     brief = plan_session(user)
     return create_conversation(
         user.id,
@@ -170,7 +194,15 @@ def _deliver_opening(conversation: Conversation) -> None:
     introduced_ids = get_introduced_item_ids(user.id)
     new_items = [item for item in items if item.id not in introduced_ids]
     review_items = [item for item in items if item.id in introduced_ids]
-    previous = get_most_recent_conversation_with_persona(user.id, persona.id, exclude_conversation_id=conversation.id)
+    earlier = get_messages(conversation.id)
+    last_contact: str | None
+    if earlier:
+        last_contact = earlier[-1].created_at
+    else:  # first contact in this pair: maybe they've talked in another of the learner's pairs
+        previous = get_most_recent_conversation_with_persona(
+            user.id, persona.id, exclude_conversation_id=conversation.id
+        )
+        last_contact = _last_activity(previous) if previous is not None else None
     context = PromptContext(
         user=user,
         persona=persona,
@@ -182,10 +214,21 @@ def _deliver_opening(conversation: Conversation) -> None:
         engagement_topics=get_engagement_topics(conversation.engagement_topic_ids),
         shared_interest=shared_interest(persona, get_interests(user.id)),
         relationship_summary=relationship_summary,
-        time_since_last_contact=elapsed_since(_last_activity(previous)) if previous is not None else None,
+        time_since_last_contact=elapsed_since(last_contact),
     )
 
-    kickoff = build_proactive_kickoff_message() if conversation.is_proactive else OPENING_KICKOFF
+    if earlier:
+        kickoff = build_resume_kickoff_message(
+            persona,
+            user,
+            earlier[-_RESUME_CONTEXT_MESSAGES:],
+            is_proactive=conversation.is_proactive,
+            gap=context.time_since_last_contact,
+        )
+    elif conversation.is_proactive:
+        kickoff = build_proactive_kickoff_message()
+    else:
+        kickoff = OPENING_KICKOFF
     draft, session_id = _generate(llm, build_system_prompt(context), None, kickoff)
     text = review_reply(llm, persona, user, context.learner.level, draft)
     if record_opening_message(conversation.id, session_id, text) is None:
@@ -230,16 +273,13 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
     targets = get_skill_items(conversation.target_item_ids)
     shown = get_shown_item_ids(conversation.id)
     judged = get_judged_item_ids(conversation.id)
-    assessment = assess_turn(
-        llm,
-        user,
-        level,
-        topic=conversation.topic,
-        unshown=[item for item in targets if item.id not in shown | judged] if previous is not None else [],
-        unjudged=[item for item in targets if item.id not in judged],
-        previous_message=previous.text if previous is not None else None,
-        message=text,
+    # The corrector and the turn assessment are independent model calls: run them side by side.
+    wait_for_correction = start_concurrently(
+        f"correction-{conversation.id}",
+        partial(_correction_for, llm, user, persona, level, earlier, previous, unanswered[-1].id, text),
     )
+    assessment = _assess(llm, user, level, conversation, targets, shown, judged, previous, text)
+    correction = wait_for_correction()
     if assessment.shown_item_ids or assessment.outcomes:
         log.info(
             "conversation %d: persona showed %s; learner outcomes %s",
@@ -267,8 +307,64 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         to_show=[item for item in targets if item.id not in shown | judged],
         to_practice=[item for item in targets if item.id in shown and item.id not in judged],
         time_since_last_message=gap,
+        correction=correction,
     )
     draft, _ = _generate(llm, "", conversation.claude_session_id, f"{reminder}\n\n{text}")
     reply = review_reply(llm, persona, user, level, draft)
     if record_reply(conversation.id, reply, answered_through_message_id=unanswered[-1].id) is None:
         log.info("conversation %d: messages through %d were already answered", conversation.id, unanswered[-1].id)
+
+
+def _assess(
+    llm: LLMClient,
+    user: User,
+    level: str,
+    conversation: Conversation,
+    targets: list[SkillItem],
+    shown: set[int],
+    judged: set[int],
+    previous: Message | None,
+    text: str,
+) -> TurnAssessment:
+    return assess_turn(
+        llm,
+        user,
+        level,
+        topic=conversation.topic,
+        unshown=[item for item in targets if item.id not in shown | judged] if previous is not None else [],
+        unjudged=[item for item in targets if item.id not in judged],
+        previous_message=previous.text if previous is not None else None,
+        message=text,
+    )
+
+
+def _correction_for(
+    llm: LLMClient,
+    user: User,
+    persona: Persona,
+    level: str,
+    earlier: list[Message],
+    previous: Message | None,
+    message_id: int,
+    text: str,
+) -> Correction | None:
+    """The corrector's note on the learner's latest message(s), recorded on the last one so it shows
+    while the persona is still replying. None in the teacher's thread: correcting is the teacher's job."""
+    if persona.is_beginner_teacher:
+        return None
+    existing = get_message_correction(message_id)
+    if existing is not None:
+        return existing  # a retry: the message was already checked
+    notes = [m.correction for m in earlier if m.correction is not None and m.correction.kind in ("fix", "better")]
+    correction = check_message(
+        llm,
+        user,
+        level,
+        previous_message=previous.text if previous is not None else None,
+        message=text,
+        earlier_notes=notes[-MAX_EARLIER_NOTES:],
+    )
+    set_message_correction(message_id, correction)
+    if correction.kind != "none":
+        log.info("conversation note (%s) on message %d", correction.kind, message_id)
+    return correction

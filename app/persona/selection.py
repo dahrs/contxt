@@ -4,7 +4,13 @@ import random
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from app.db.conversations import get_most_recent_persona_id, get_persona_engagement_token_counts, list_conversations
+from app.db.conversations import (
+    get_most_recent_persona_id,
+    get_persona_engagement_token_counts,
+    get_personas_awaiting_reply,
+    get_thread_activity,
+    list_conversations,
+)
 from app.db.models import Persona, User
 from app.db.personas import get_beginner_teacher_persona, get_persona, list_personas
 from app.persona.candidate_interests import sensitive_topics
@@ -31,9 +37,14 @@ def select_persona(user: User) -> Persona:
     if not roster:
         raise LookupError(f"no personas exist yet for target_lang={user.target_lang!r}")
 
+    # Someone new first; once they've talked with everyone, whoever they've talked with least recently.
+    last_activity = get_thread_activity(user.id, user.native_lang)
+    strangers = [p for p in roster if p.id not in last_activity]
+    if strangers:
+        return random.choice(strangers)
     most_recent_id = get_most_recent_persona_id(user.id)
     candidates = [p for p in roster if p.id != most_recent_id] or roster
-    return random.choice(candidates)
+    return min(candidates, key=lambda p: last_activity[p.id])
 
 
 def shared_interest(persona: Persona, user_interests: dict[str, float]) -> tuple[str, bool]:
@@ -62,9 +73,15 @@ def select_proactive_persona(user: User) -> Persona | None:
     """Among the (up to) 4 personas the user has talked to the most - measured in the user's own
     words, never the persona's, and never counting the beginner-teacher (see
     get_persona_engagement_token_counts) - pick one at random from whichever are free right now.
+    A persona whose last message the learner hasn't answered yet doesn't write again.
     None means nothing eligible this hour: no engagement history yet, or none of the top 4 happen
-    to be free - both are expected, not errors."""
-    counts = get_persona_engagement_token_counts(user.id)
+    to be free or able to write - all expected, not errors."""
+    awaiting_reply = get_personas_awaiting_reply(user.id)
+    counts = {
+        persona_id: count
+        for persona_id, count in get_persona_engagement_token_counts(user.id).items()
+        if persona_id not in awaiting_reply
+    }
     if not counts:
         return None
     top_ids = sorted(counts, key=lambda persona_id: counts[persona_id], reverse=True)[:_PROACTIVE_CANDIDATE_COUNT]

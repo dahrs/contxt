@@ -42,6 +42,9 @@ class _ImmediateThread:
     def start(self) -> None:
         self._target()
 
+    def join(self, timeout: float | None = None) -> None:
+        pass  # already ran in start()
+
 
 @pytest.fixture(autouse=True)
 def synchronous_background_threads(monkeypatch: pytest.MonkeyPatch) -> None:

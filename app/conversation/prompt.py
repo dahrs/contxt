@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel
 
 from app.conversation.session_plan import LearnerState
-from app.db.models import EngagementTopic, Milestone, Persona, SkillItem, User
+from app.db.models import Correction, EngagementTopic, Message, Milestone, Persona, SkillItem, User
 from app.languages import language_name
 
 OPENING_KICKOFF = "(Send them your first message to start the conversation - in character, short, like a real text.)"
@@ -91,10 +91,11 @@ def _language_fragment(persona: Persona, user: User, level: str) -> str:
         f"{target} works.\n"
         f"They're around CEFR {level}, so keep every message within their reach: short sentences, everyday words, "
         "a script they can read at that level (e.g. mostly kana in Japanese at A1-A2), one or two ideas at a time. "
-        f"If they don't understand, say it again more simply in {target}, try a different example, or let context "
-        "carry it. When they make a mistake, react the way you naturally would "
-        f"({persona.correction_style}) - but in {target}, and mostly by using the correct form yourself in your "
-        "reply rather than pointing out a rule."
+        f"If they don't understand, put it another way, more simply, in {target}, try a different example, or let "
+        "context carry it. Don't correct their mistakes or comment on them: a separate note in the app shows them "
+        "a corrected version of their message when it's needed. When you're told what that note said, you can "
+        "naturally reuse the corrected phrasing in your reply, or ask something that gives them a reason to use "
+        "it themselves."
     )
 
 
@@ -112,7 +113,9 @@ def _ground_rules_fragment(persona: Persona) -> str:
         "conversation forward: react to what they said, share something of your own, and ask about them - stay "
         "curious and keep finding new things you have in common. Politics and religion are private: never bring "
         "them up, and if asked, answer lightly without taking sides. If a disagreement starts to get heated, "
-        "politely wrap the conversation up."
+        "politely wrap the conversation up. You can reread the conversation like anyone texting, so never ask them "
+        "to repeat or resend something: if you're not sure what they meant, say what you understood and ask them "
+        "to explain or put it another way."
     )
 
 
@@ -216,6 +219,24 @@ def build_proactive_kickoff_message() -> str:
     )
 
 
+def build_resume_kickoff_message(
+    persona: Persona, user: User, recent: list[Message], *, is_proactive: bool, gap: timedelta | None
+) -> str:
+    """For a thread picked back up: the latest messages, so the new message follows on from them."""
+    lines = "\n".join(f"{persona.name if m.role == 'assistant' else user.display_name}: {m.text}" for m in recent)
+    since = f" The last message was {format_elapsed(gap)}." if gap is not None else ""
+    who = (
+        "You're texting them again, on your own initiative"
+        if is_proactive
+        else f"{user.display_name} has come back to talk with you"
+    )
+    return (
+        f"(The end of your conversation so far:\n{lines}\n{since} {who}. Pick things up the way a real friend "
+        "would - follow on from where you left off, or bring up something new if that conversation had run its "
+        "course. Don't repeat what you've already said or asked. Short and casual, like a real text.)"
+    )
+
+
 def build_turn_reminder(
     persona: Persona,
     user: User,
@@ -226,6 +247,7 @@ def build_turn_reminder(
     to_show: list[SkillItem],
     to_practice: list[SkillItem],
     time_since_last_message: timedelta | None,
+    correction: Correction | None = None,
 ) -> str:
     """Prepended to each user turn sent to the model (never stored or shown). The session's system
     prompt is frozen at its first turn, so this carries what must hold now: the moment, the language
@@ -256,6 +278,13 @@ def build_turn_reminder(
         if topic_changed
         else f" Talking about: {topic} - if they take it somewhere else, follow them."
     )
+    note = ""
+    if correction is not None and correction.kind in ("fix", "better"):
+        note = (
+            f" Under their message the app showed them a note: {correction.corrected!r} ({correction.explanation}). "
+            "Don't mention it or correct them yourself; if it fits, reuse that phrasing in your reply, or ask "
+            "something that gives them a reason to use it."
+        )
     focus = ""
     if to_show:
         focus += f" {show}: {_inline_items(to_show, with_notes=True)}."
@@ -263,6 +292,7 @@ def build_turn_reminder(
         focus += f" {practice}: {_inline_items(to_practice, with_notes=False)}."
     return (
         f"<reminder>Not from {user.display_name} - a private note for you. You're {persona.name}; it's "
-        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{subject}{focus} Never mention this note."
+        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{subject}{note}{focus} Never ask them to "
+        "repeat themselves - if something's unclear, ask what they mean. Never mention this note."
         "</reminder>"
     )

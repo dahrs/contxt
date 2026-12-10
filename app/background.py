@@ -3,11 +3,14 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import TypeVar
 
 from app.db.generation_jobs import fail_job, finish_job, get_job, start_job
 from app.logging import get_logger
 
 log = get_logger(__name__)
+
+T = TypeVar("T")
 
 
 def run_in_background(name: str, target: Callable[[], None]) -> None:
@@ -20,6 +23,30 @@ def run_in_background(name: str, target: Callable[[], None]) -> None:
             log.exception("background task %s failed", name)
 
     threading.Thread(target=_boundary, name=name, daemon=True).start()
+
+
+def start_concurrently(name: str, target: Callable[[], T]) -> Callable[[], T]:
+    """Starts `target` on another thread while the caller carries on. The returned function waits for
+    it and returns its result - or re-raises, in the caller, whatever it raised."""
+    results: list[T] = []
+    errors: list[BaseException] = []
+
+    def _run() -> None:
+        try:
+            results.append(target())
+        except BaseException as exc:  # handed over to the caller, re-raised by wait()
+            errors.append(exc)
+
+    thread = threading.Thread(target=_run, name=name, daemon=True)
+    thread.start()
+
+    def wait() -> T:
+        thread.join()
+        if errors:
+            raise errors[0]
+        return results[0]
+
+    return wait
 
 
 def ensure_generated(

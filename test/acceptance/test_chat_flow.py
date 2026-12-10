@@ -437,3 +437,38 @@ def test__asking_the_teacher_after_deleting_their_thread_starts_a_new_one(
     second = _conversation_id(client.post("/chat/teacher", follow_redirects=False).headers["location"])
 
     assert second != first and get_conversation(second) is not None
+
+
+def test__a_new_conversation_goes_to_someone_not_met_yet(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+    user = make_user()
+    camille = make_persona(name="Camille")
+    make_persona(name="Hugo")
+    add_message(create_conversation(user.id, camille.id, "travel", []).id, "user", "Salut Camille")
+    login(client)
+
+    page = client.get(client.post("/chat/new", follow_redirects=False).headers["location"])
+
+    assert "Hugo" in page.text
+
+
+def test__once_everyone_is_met_a_new_conversation_picks_a_thread_back_up(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
+    user = make_user()
+    camille = make_persona(name="Camille")
+    thread = create_conversation(user.id, camille.id, "travel", [])
+    add_message(thread.id, "assistant", "Tu pars où cet été ?")
+    add_message(thread.id, "user", "En Bretagne !")
+    upsert_memory(user.id, camille.id, "Going to Brittany.", last_summarized_message_id=10**6)
+    use_fake_llm.generate_response = ("Re ! Alors, la Bretagne, c'est réservé ?", "cli-session-2")
+    login(client)
+
+    location = client.post("/chat/new", follow_redirects=False).headers["location"]
+
+    assert location == f"/chat/{thread.id}"
+    assert [m.text for m in get_messages(thread.id)][-1] == "Re ! Alors, la Bretagne, c'est réservé ?"
+    _, session_id, kickoff = use_fake_llm.generate_calls[0]
+    assert session_id is None  # a fresh session...
+    assert "En Bretagne !" in kickoff and "has come back to talk with you" in kickoff  # ...that knows the thread
+    resumed = get_conversation(thread.id)
+    assert resumed is not None and resumed.claude_session_id == "cli-session-2"

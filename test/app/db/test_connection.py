@@ -6,7 +6,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.db.connection import SCHEMA_VERSION, init_db
-from app.db.conversations import get_conversation, list_conversations
+from app.db.conversations import get_conversation, get_messages, list_conversations
 from app.db.skills import list_skill_items
 from app.db.users import get_user_by_id, list_user_pairs
 
@@ -73,7 +73,8 @@ def test__migration_from_v0_drops_old_native_language_content_and_ghost_conversa
     init_db()
 
     assert list_skill_items("fra", "jpn") == []
-    assert [c.id for c in list_conversations(1)] == [3, 1]  # #2 never got an opening message
+    # #2 never got an opening message; #1 then merged into #3, the latest thread with that persona.
+    assert [c.id for c in list_conversations(1)] == [3]
     assert all(c.target_item_ids == [] for c in list_conversations(1))
 
 
@@ -82,11 +83,18 @@ def test__migration_from_v0_tracks_what_was_already_answered() -> None:
 
     init_db()
 
-    answered = get_conversation(1)
-    unanswered = get_conversation(3)
-    assert answered is not None and unanswered is not None
-    assert (answered.answered_through_message_id, answered.reply_status) == (2, "idle")
-    assert (unanswered.answered_through_message_id, unanswered.reply_status) == (0, "pending")
+    thread = get_conversation(3)  # #1, answered through message 2, merged into #3, waiting on message 5
+    assert thread is not None
+    assert (thread.answered_through_message_id, thread.reply_status) == (2, "pending")
+
+
+def test__migration_merges_a_learners_conversations_with_one_persona_into_one_thread() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    assert get_conversation(1) is None
+    assert [m.text for m in get_messages(3)] == ["hi", "hello", "how are you?", "hey", "still waiting for a reply"]
 
 
 def test__migration_from_v0_keeps_the_learners_pair_as_their_first_and_current_one() -> None:

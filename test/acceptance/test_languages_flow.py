@@ -7,6 +7,7 @@ import app.conversation.replies as replies_module
 from app.conversation.replies import run_reply_job
 from app.db.conversations import add_message, claim_reply, create_conversation, get_conversation, get_messages
 from app.db.users import add_user_pair, get_user_by_id, list_user_pairs, switch_pair
+from app.persona.memory import ConversationSyncResult
 from test.conftest import FakeLLMClient, login
 from test.factories import make_persona, make_user
 
@@ -51,7 +52,7 @@ def test__the_same_language_can_be_learned_from_another_native_language(
 ) -> None:
     user = make_user(native_lang="fra", target_lang="jpn")
     yuki = make_persona(target_lang="jpn", name="Yuki")
-    make_persona(target_lang="jpn", name="Ren")  # who the next conversation goes to: Yuki was the last one
+    make_persona(target_lang="jpn", name="Ren")
     french_side = create_conversation(user.id, yuki.id, "food", [])
     add_message(french_side.id, "assistant", "おはよう！")
     login(client)
@@ -69,6 +70,8 @@ def test__the_same_language_can_be_learned_from_another_native_language(
 
     # Personas are shared by both pairs, but a new conversation belongs to the pair the learner is on.
     use_fake_llm.generate_response = ("Hi!", "cli-session-1")
+    # Whoever they meet (both are new in this pair), Yuki remembers them from French: that memory syncs.
+    use_fake_llm.judge_responses[ConversationSyncResult] = ConversationSyncResult(relationship_summary="Nice.")
     conversation_id = int(client.post("/chat/new", follow_redirects=False).headers["location"].rsplit("/", 1)[1])
     conversation = get_conversation(conversation_id)
     assert conversation is not None and conversation.native_lang == "eng"

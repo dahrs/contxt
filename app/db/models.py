@@ -10,6 +10,9 @@ from pydantic import BaseModel, field_validator
 SkillItemType = Literal["vocab", "grammar", "syntax", "phonetic", "register"]
 MessageRole = Literal["user", "assistant"]
 ItemOutcome = Literal["correct", "hesitant", "incorrect", "avoided"]
+# The corrector's verdict on a learner message: nothing worth a note, a mistake fixed, a more natural
+# way to say it, or a correct reuse of something an earlier note showed them.
+CorrectionKind = Literal["none", "fix", "better", "praise"]
 EngagementValence = Literal["positive", "negative"]
 GenerationStatus = Literal["running", "failed"]
 ReplyStatus = Literal["idle", "pending", "failed"]
@@ -173,6 +176,15 @@ class ReadingSpan(BaseModel):
     inline: bool = False
 
 
+class Correction(BaseModel):
+    """The corrector's note under a learner message: `corrected` is their message as a native speaker
+    would write it (empty for 'praise'), `explanation` one short line in their native language."""
+
+    kind: CorrectionKind
+    corrected: str = ""
+    explanation: str = ""
+
+
 class Message(BaseModel):
     id: int
     conversation_id: int
@@ -180,6 +192,7 @@ class Message(BaseModel):
     text: str
     readings: list[ReadingSpan] | None
     created_at: str
+    correction: Correction | None = None  # learner messages only, once checked
 
 
 class Persona(BaseModel):

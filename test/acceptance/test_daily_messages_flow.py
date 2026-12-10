@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from app.db.connection import get_connection
 from app.db.conversations import add_message, create_conversation, get_messages, list_conversations
 from app.db.users import get_user_by_id, set_last_proactive_sent_at
 from app.llm.client import LLMError
@@ -32,11 +33,35 @@ def test__sends_a_proactive_opener_to_an_engaged_user(
     assert main() == 0
 
     assert "Sent 1 proactive message" in capsys.readouterr().out
-    proactive = [c for c in list_conversations(user_id) if c.is_proactive]
-    assert len(proactive) == 1 and proactive[0].persona_id == persona_id
-    assert [m.text for m in get_messages(proactive[0].id)] == ["Coucou, je pensais à toi !"]
-    assert "Break the ice yourself" in use_fake_llm.generate_calls[0][2]
+    # Into their existing thread, not a new conversation - and the persona's new session knows how it went.
+    [thread] = list_conversations(user_id)
+    assert thread.is_proactive and thread.persona_id == persona_id
+    assert [m.text for m in get_messages(thread.id)] == ["hello there, nice to meet you", "Coucou, je pensais à toi !"]
+    kickoff = use_fake_llm.generate_calls[0][2]
+    assert "on your own initiative" in kickoff and "hello there, nice to meet you" in kickoff
     assert get_user_by_id(user_id).last_proactive_sent_at is not None  # type: ignore[union-attr]
+
+
+def test__a_persona_whose_message_is_unanswered_doesnt_write_again(use_fake_llm: FakeLLMClient) -> None:
+    user_id, _ = _engaged_user()
+    [thread] = list_conversations(user_id)
+    add_message(thread.id, "assistant", "Et toi, tu fais quoi ce week-end ?")
+
+    main()
+
+    assert [m.role for m in get_messages(thread.id)] == ["user", "assistant"]
+    assert use_fake_llm.generate_calls == []
+
+
+def test__no_new_outreach_until_the_learner_has_written_since_the_last(use_fake_llm: FakeLLMClient) -> None:
+    user_id, _ = _engaged_user()
+    with get_connection() as conn:  # the last outreach came after their last message, long enough ago
+        conn.execute("UPDATE users SET last_proactive_sent_at = '2020-01-01T00:00:00+00:00' WHERE id = ?", (user_id,))
+        conn.execute("UPDATE messages SET created_at = '2019-12-31T00:00:00.000Z'")
+
+    main()
+
+    assert use_fake_llm.generate_calls == []
 
 
 def test__skips_users_with_no_conversation_history(use_fake_llm: FakeLLMClient) -> None:

@@ -8,6 +8,7 @@ from app.db.connection import init_db
 from app.db.conversations import (
     claim_reply,
     get_conversation,
+    get_last_user_message_at,
     get_most_recent_conversation_with_persona,
     list_conversations,
 )
@@ -22,6 +23,12 @@ log = get_logger(__name__)
 def _due_for_outreach(user: User) -> bool:
     if not list_conversations(user.id):
         return False  # nothing to rekindle for someone who's never talked to anyone
+    if user.last_proactive_sent_at is not None:
+        last_written = get_last_user_message_at(user.id)
+        if last_written is None or datetime.fromisoformat(last_written) < datetime.fromisoformat(
+            user.last_proactive_sent_at
+        ):
+            return False  # they haven't written to anyone since the last one: don't pile up messages
     gap = elapsed_since(user.last_proactive_sent_at)
     return gap is None or gap.total_seconds() / 3600 >= settings.proactive_min_gap_hours
 
@@ -36,9 +43,10 @@ def _reach_out(user: User) -> bool:
     learner = get_user_for_pair(user.id, last.native_lang, persona.target_lang) if last is not None else None
     if learner is None:
         raise LookupError(f"user {user.id} has no pair to talk to persona {persona.id} in")
-    conversation = open_conversation(learner, persona, is_proactive=True)
-    if claim_reply(conversation.id):
-        run_reply_job(conversation.id)
+    conversation = open_conversation(learner, persona, is_proactive=True)  # their thread, picked back up
+    if not claim_reply(conversation.id):
+        return False  # a reply is already on its way in that thread
+    run_reply_job(conversation.id)
     delivered = get_conversation(conversation.id)
     if delivered is None or delivered.reply_status == "failed":
         log.warning("proactive opener for user %s failed; the conversation shows a retry", user.id)

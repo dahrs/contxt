@@ -139,10 +139,12 @@ def test__beginner_teacher_may_explain_in_the_native_language() -> None:
     assert "only in Japanese" not in prompt
 
 
-def test__corrections_follow_the_personas_style_in_the_target_language() -> None:
+def test__personas_leave_corrections_to_the_note_and_never_ask_to_repeat() -> None:
     prompt = build_system_prompt(_context())
 
-    assert "(playful teasing) - but in Japanese" in prompt
+    assert "Don't correct their mistakes" in prompt
+    assert "playful teasing" not in prompt
+    assert "never ask them to repeat" in prompt
 
 
 def test__focus_section_comes_last() -> None:

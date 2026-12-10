@@ -186,6 +186,35 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 7;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- One thread per persona per pair: earlier conversations with the same persona are merged into the
+    -- latest one (message ids are chronological, so the merged thread stays in order).
+    CREATE TEMP TABLE thread_keep AS
+        SELECT user_id, persona_id, native_lang, MAX(id) AS keep_id,
+               MAX(answered_through_message_id) AS answered_through
+        FROM conversations GROUP BY user_id, persona_id, native_lang HAVING COUNT(*) > 1;
+    CREATE TEMP TABLE thread_merge AS
+        SELECT c.id AS old_id, k.keep_id, k.answered_through FROM conversations c
+        JOIN thread_keep k USING (user_id, persona_id, native_lang) WHERE c.id != k.keep_id;
+    UPDATE messages SET conversation_id = (SELECT keep_id FROM thread_merge WHERE old_id = messages.conversation_id)
+        WHERE conversation_id IN (SELECT old_id FROM thread_merge);
+    UPDATE conversations
+        SET answered_through_message_id = (SELECT answered_through FROM thread_keep WHERE keep_id = conversations.id)
+        WHERE id IN (SELECT keep_id FROM thread_keep);
+    DELETE FROM conversations WHERE id IN (SELECT old_id FROM thread_merge);
+    DROP TABLE thread_merge;
+    DROP TABLE thread_keep;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_thread ON conversations (user_id, persona_id, native_lang);
+    CREATE TABLE IF NOT EXISTS message_corrections (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('none', 'fix', 'better', 'praise')),
+        corrected TEXT NOT NULL DEFAULT '',
+        explanation TEXT NOT NULL DEFAULT ''
+    );
+    PRAGMA user_version = 8;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

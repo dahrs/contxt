@@ -126,9 +126,11 @@ CREATE TABLE IF NOT EXISTS user_item_state (
     PRIMARY KEY (user_id, item_id)
 );
 
--- A conversation's topic starts as the opening brief's and follows the conversation when the subject
--- changes; its engagement topics are fixed when it opens; its target items start from
--- the opening brief and grow as earlier ones get covered (conversation/replies.py). Replies
+-- A conversation is the learner's one thread with a persona in one of their pairs. Each time it's
+-- (re)opened - first contact, or the persona or learner picking it back up later - it gets a fresh
+-- model session and a new brief: its topic starts as the brief's and follows the conversation when the
+-- subject changes; its engagement topics are fixed by the brief; its target items start from the
+-- brief and grow as earlier ones get covered (conversation/replies.py). Replies
 -- are produced by a background job: reply_status is 'pending' while one is queued or running, and
 -- answered_through_message_id is the newest user message the persona has already replied to.
 CREATE TABLE IF NOT EXISTS conversations (
@@ -144,7 +146,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     reply_status TEXT NOT NULL DEFAULT 'idle' CHECK (reply_status IN ('idle', 'pending', 'failed')),
     reply_error TEXT,
     answered_through_message_id INTEGER NOT NULL DEFAULT 0,
-    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))  -- of the current brief
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -218,6 +220,15 @@ CREATE TABLE IF NOT EXISTS message_readings (
     PRIMARY KEY (message_id, help_key)
 );
 
+-- The corrector's note under a learner message (conversation/correction.py): kind 'none' records that
+-- the message was checked and needed nothing.
+CREATE TABLE IF NOT EXISTS message_corrections (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('none', 'fix', 'better', 'praise')),
+    corrected TEXT NOT NULL DEFAULT '',
+    explanation TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS generation_jobs (
     key TEXT PRIMARY KEY,
     status TEXT NOT NULL CHECK (status IN ('running', 'failed')),
@@ -228,5 +239,6 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
 CREATE INDEX IF NOT EXISTS idx_skill_items_pair ON skill_items (native_lang, target_lang, milestone_id);
 CREATE INDEX IF NOT EXISTS idx_user_item_state_due ON user_item_state (user_id, due_at);
 CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations (user_id, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_thread ON conversations (user_id, persona_id, native_lang);
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages (conversation_id, id);
 CREATE INDEX IF NOT EXISTS idx_engagement_topics_unsurfaced ON engagement_topics (user_id, surfaced_at);

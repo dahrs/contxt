@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from app.db.models import Persona
 from app.db.personas import create_persona, get_beginner_teacher_persona, list_personas
 from app.languages import language_name
 from app.llm import get_llm_client
@@ -54,22 +55,36 @@ _FIELD_GUIDE = (
 )
 
 
-def _regular_batch_prompt(target_lang: str, count: int, culture_specific: bool) -> tuple[str, str]:
+def _regular_batch_prompt(
+    target_lang: str, count: int, existing: list[Persona], *, allow_exception: bool
+) -> tuple[str, str]:
+    """`existing`: the roster so far, to stay distinct from; `allow_exception`: whether one persona of the
+    batch may be a fluent non-native speaker - a rare exception across a whole roster."""
     target = language_name(target_lang)
-    flavor = (
-        f"Each persona lives in a specific place where {target} is spoken natively, with locally grounded detail."
-        if culture_specific
-        else f"Each persona speaks {target} fluently but comes from anywhere in the world - an expat, a heritage "
-        "speaker, someone who lived abroad for years."
+    exception = (
+        f" Exactly one of them may instead be a fluent non-native speaker of {target} (an expat, a heritage "
+        "speaker, someone who has lived there for years), with a name and origin that fit their own story."
+        if allow_exception
+        else ""
     )
     system_prompt = (
         f"You create believable people for a conversation app where learners of {target} chat by text with "
-        f"fluent speakers. They are ordinary people with lives of their own, not teachers. {flavor} "
+        f"fluent speakers. They are ordinary people with lives of their own, not teachers. Each one is a native "
+        f"speaker of {target}: born and raised in a specific place where most people speak {target} as their "
+        "first language at home - not just as an official, school or second language - with a name typical of "
+        "that place and their generation, and locally grounded detail. Not places where most people grow up "
+        f"speaking another language, even if {target} is official or widely used there (e.g. most of Africa "
+        "for French, India or Nigeria for English). Spread them across such places, weighted toward where most "
+        f"native speakers actually live.{exception} "
         f"{_FIELD_GUIDE} Give the batch real variety in age, personality, correction_style, preferred_medium, "
         "vocabulary_strictness, cultural_depth and daily rhythm. Pick interests mostly from this pool: "
         f"{', '.join(non_sensitive_topics())} - one or two can be something specific to the persona's own life."
     )
-    return system_prompt, f"Create exactly {count} distinct personas."
+    roster = "\n".join(f"- {p.name}, {p.age}, {p.origin}" for p in existing)
+    others = (
+        f"\n\nAlready in the roster - make each new person clearly different from these:\n{roster}" if roster else ""
+    )
+    return system_prompt, f"Create exactly {count} distinct personas.{others}"
 
 
 def _beginner_teacher_prompt(target_lang: str) -> tuple[str, str]:
@@ -119,12 +134,18 @@ def fill_persona_roster(target_lang: str) -> int:
     only what's missing - safe to rerun after a partial failure. Returns how many were created."""
     created = 0
     max_batches = REGULAR_ROSTER_SIZE // _PERSONAS_PER_BATCH + 2
-    for batch_index in range(max_batches):
-        missing = REGULAR_ROSTER_SIZE - len(list_personas(target_lang))
+    # A new roster gets at most one non-native speaker, in its last batch; a top-up gets none.
+    is_new_roster = not list_personas(target_lang)
+    for _ in range(max_batches):
+        roster = list_personas(target_lang)
+        missing = REGULAR_ROSTER_SIZE - len(roster)
         if missing <= 0:
             break
         system_prompt, user_prompt = _regular_batch_prompt(
-            target_lang, min(missing, _PERSONAS_PER_BATCH), culture_specific=batch_index % 2 == 0
+            target_lang,
+            min(missing, _PERSONAS_PER_BATCH),
+            roster,
+            allow_exception=is_new_roster and missing <= _PERSONAS_PER_BATCH,
         )
         created += _generate_and_store(target_lang, system_prompt, user_prompt, is_beginner_teacher=False)
     if len(list_personas(target_lang)) < REGULAR_ROSTER_SIZE:

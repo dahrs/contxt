@@ -4,7 +4,7 @@ import json
 import sqlite3
 
 from app.db.connection import get_connection
-from app.db.models import Conversation, ItemOutcome, Message, MessageRole, ReadingSpan
+from app.db.models import Conversation, Correction, ItemOutcome, Message, MessageRole, ReadingSpan
 
 
 def _row_to_conversation(row: sqlite3.Row) -> Conversation:
@@ -33,6 +33,9 @@ def _row_to_message(row: sqlite3.Row) -> Message:
         text=row["text"],
         readings=_spans_from_json(row["spans_json"]) if "spans_json" in row.keys() else None,
         created_at=row["created_at"],
+        correction=Correction(kind=row["correction_kind"], corrected=row["corrected"], explanation=row["explanation"])
+        if "correction_kind" in row.keys() and row["correction_kind"] is not None
+        else None,
     )
 
 
@@ -126,8 +129,9 @@ def get_messages(conversation_id: int, help_key: str | None = None) -> list[Mess
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT m.*, r.spans_json FROM messages m
+            SELECT m.*, r.spans_json, k.kind AS correction_kind, k.corrected, k.explanation FROM messages m
             LEFT JOIN message_readings r ON r.message_id = m.id AND r.help_key = ?
+            LEFT JOIN message_corrections k ON k.message_id = m.id
             WHERE m.conversation_id = ? ORDER BY m.id ASC
             """,
             (help_key, conversation_id),
@@ -216,6 +220,61 @@ def set_message_readings(message_id: int, help_key: str, spans: list[ReadingSpan
             "ON CONFLICT (message_id, help_key) DO UPDATE SET spans_json = excluded.spans_json",
             (message_id, help_key, spans_json),
         )
+
+
+def set_message_correction(message_id: int, correction: Correction) -> None:
+    """Records the corrector's verdict on a learner message; a message keeps the first one it got."""
+    with get_connection() as conn:
+        conn.execute(
+            "INSERT INTO message_corrections (message_id, kind, corrected, explanation) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (message_id) DO NOTHING",
+            (message_id, correction.kind, correction.corrected, correction.explanation),
+        )
+
+
+def get_message_correction(message_id: int) -> Correction | None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM message_corrections WHERE message_id = ?", (message_id,)).fetchone()
+    return Correction(kind=row["kind"], corrected=row["corrected"], explanation=row["explanation"]) if row else None
+
+
+def restart_conversation(
+    conversation_id: int,
+    topic: str,
+    target_item_ids: list[int],
+    engagement_topic_ids: list[int],
+    *,
+    is_proactive: bool,
+) -> bool:
+    """Picks an existing thread back up with a new brief and no model session - its next reply job sends a
+    new opening message - as if started now. Everything said so far counts as answered. False (and nothing
+    changed) if a reply job is already pending on it."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            """
+            UPDATE conversations SET topic = ?, target_item_ids_json = ?, engagement_topic_ids_json = ?,
+                is_proactive = ?, claude_session_id = NULL, reply_status = 'idle', reply_error = NULL,
+                started_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                answered_through_message_id = COALESCE(
+                    (SELECT MAX(id) FROM messages WHERE conversation_id = conversations.id AND role = 'user'),
+                    answered_through_message_id)
+            WHERE id = ? AND reply_status != 'pending'
+            """,
+            (topic, json.dumps(target_item_ids), json.dumps(engagement_topic_ids), is_proactive, conversation_id),
+        )
+    return cur.rowcount == 1
+
+
+def get_last_user_message_at(user_id: int) -> str | None:
+    """When the learner last wrote to anyone, in any pair."""
+    with get_connection() as conn:
+        row = conn.execute(
+            "SELECT MAX(m.created_at) AS at FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE c.user_id = ? AND m.role = 'user'",
+            (user_id,),
+        ).fetchone()
+    at: str | None = row["at"]
+    return at
 
 
 def set_conversation_topic(conversation_id: int, topic: str) -> None:
@@ -385,6 +444,38 @@ def get_persona_engagement_token_counts(user_id: int) -> dict[int, int]:
     for row in rows:
         counts[row["persona_id"]] = counts.get(row["persona_id"], 0) + len(row["text"].split())
     return counts
+
+
+def get_thread_activity(user_id: int, native_lang: str) -> dict[int, str]:
+    """When each of the learner's threads in the pair with this native language was last active (its
+    latest message, or its start), by persona id."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.persona_id, COALESCE(MAX(m.created_at), c.started_at) AS at
+            FROM conversations c LEFT JOIN messages m ON m.conversation_id = c.id
+            WHERE c.user_id = ? AND c.native_lang = ? GROUP BY c.id
+            """,
+            (user_id, native_lang),
+        ).fetchall()
+    return {row["persona_id"]: row["at"] for row in rows}
+
+
+def get_personas_awaiting_reply(user_id: int) -> set[int]:
+    """Personas with a thread whose latest message is theirs (or still on its way): the learner's turn."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.persona_id FROM conversations c
+            WHERE c.user_id = ? AND (
+                c.reply_status = 'pending'
+                OR (SELECT m.role FROM messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1)
+                   = 'assistant'
+            )
+            """,
+            (user_id,),
+        ).fetchall()
+    return {row["persona_id"] for row in rows}
 
 
 def get_most_recent_conversation_with_persona(

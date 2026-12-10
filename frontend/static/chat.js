@@ -11,6 +11,8 @@
   const pollMs = 2500;
   let pollTimer = null;
   let sending = false;
+  // Whether the view follows the latest message: true until the reader scrolls up.
+  let stuck = true;
 
   function thread() {
     return document.getElementById("thread");
@@ -36,6 +38,7 @@
 
   function scrollToEnd() {
     messages.scrollTop = messages.scrollHeight;
+    stuck = true;
   }
 
   function nearEnd() {
@@ -57,7 +60,7 @@
     try {
       const response = await fetch(threadUrl, { headers: fetchHeaders, cache: "no-store" });
       if (response.ok) {
-        const follow = nearEnd();
+        const follow = stuck;
         messages.innerHTML = await response.text();
         if (follow) scrollToEnd();
         updateTopic();
@@ -134,6 +137,25 @@
     }
     await refresh();
   });
+
+  // Keep the latest message just above the box when the space shrinks or grows - the on-screen keyboard
+  // opening, the box growing with what's typed - unless the reader has scrolled up.
+  messages.addEventListener("scroll", function () { stuck = nearEnd(); }, { passive: true });
+  if (window.ResizeObserver) {
+    new ResizeObserver(function () { if (stuck) scrollToEnd(); }).observe(messages);
+  }
+  // Browsers that put the keyboard over the page instead of resizing it (iOS): size the chat to what's
+  // visible above it, and undo the page scroll they use to bring the box into view.
+  const viewport = window.visualViewport;
+  if (viewport) {
+    const fitViewport = function () {
+      if (viewport.scale > 1.01) return; // pinch-zoomed: leave the layout alone
+      document.documentElement.style.setProperty("--app-height", viewport.height + "px");
+      if (window.scrollY) window.scrollTo(0, 0);
+    };
+    viewport.addEventListener("resize", fitViewport);
+    fitViewport();
+  }
 
   // Opening the on-screen keyboard by itself would cover the conversation on a phone.
   if (window.matchMedia("(pointer: fine)").matches) input.focus();

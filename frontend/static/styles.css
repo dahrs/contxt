@@ -98,7 +98,8 @@ p { margin: 0; }
     max-height: none;
     min-height: 100dvh;
   }
-  .chat-card { height: 100vh; height: 100dvh; }
+  /* --app-height: the visible height above an on-screen keyboard (set by chat.js). */
+  .chat-card { height: 100vh; height: var(--app-height, 100dvh); min-height: 0; }
   .list-card { padding: 4px 16px calc(16px + env(safe-area-inset-bottom)); overflow: visible; }
   .app-bar { top: 0; }
   .auth-card { margin: 0; max-width: none; border: none; border-radius: 0; padding-top: 48px; }
@@ -387,6 +388,27 @@ button.language-tab:hover, a.language-tab:hover { background: var(--bubble-assis
 .bubble.assistant:not(.group-start) { border-top-left-radius: 6px; }
 .bubble.assistant:not(.group-end) { border-bottom-left-radius: 6px; }
 .bubble.sending { opacity: 0.6; }
+
+/* The corrector's note under a learner message: a third voice, set apart from both speakers. */
+.correction {
+  align-self: flex-end;
+  display: flex;
+  gap: 8px;
+  max-width: min(80%, 560px);
+  margin: 2px 0 2px;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--card-bg);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.correction-mark { color: var(--accent); font-weight: 600; }
+.correction-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.correction-text { font-weight: 600; }
+.correction-why { color: var(--muted); }
+.correction.praise { border-style: solid; border-color: var(--accent-soft); background: var(--accent-soft); }
+.correction.praise .correction-why { color: var(--text); }
 
 .meta { font-size: 0.7rem; color: var(--muted); padding: 0 6px; user-select: none; }
 .meta.user { align-self: flex-end; }

@@ -12,11 +12,25 @@ every model call (no API key).
 
 - **Personas** (`app/persona/`): 20 regular personas plus one beginner-teacher per target language,
   generated the first time anyone needs that language (the chat page shows a wait screen meanwhile).
-  Each keeps a private, lossy memory of every user it talks to (`persona/memory.py`).
+  They're native speakers from places where the language is natively spoken, with at most one fluent
+  non-native exception per roster. Each keeps a private, lossy memory of every user it talks to
+  (`persona/memory.py`).
+- **One thread per persona** (per language pair, like a messaging app): "New conversation" goes to
+  someone the learner hasn't met yet, then to whoever they've talked with least recently. Picking a
+  thread back up gives it a new brief (topic, target items) and a fresh model session that starts from
+  the thread's latest messages, so sessions stay small.
 - **Immersion rules** (`app/conversation/prompt.py`): regular personas write only in the target language,
   at the learner's CEFR level, and never translate or explain grammar. Every reply also goes through a
   quick review pass (`conversation/review.py`) that rewrites anything that slips into another language or
-  reads like a lesson. The beginner-teacher may switch to the learner's language to explain.
+  reads like a lesson. The beginner-teacher may switch to the learner's language to explain. Personas
+  never ask the learner to repeat themselves (they can reread the thread); they ask what they meant.
+- **Corrector** (`app/conversation/correction.py`): a third voice outside the conversation. Alongside
+  the turn assessment, a judge call may add a small note under a learner message: the message as a
+  native speaker would write it, plus one short line in the learner's language on a single point
+  (mistakes recur, so one thing at a time), or a word of encouragement when they correctly reuse
+  something an earlier note showed them. Personas don't correct; they're only told what the note said,
+  so they can reuse the phrasing and give the learner a reason to use it again. Not in the teacher's
+  thread, where correcting is the teacher's job.
 - **Curriculum** (`app/curriculum/`): a language-independent sequence of milestones (CEFR A1 to B2). Each
   milestone's skill items are generated per language pair, one milestone at a time, just before the
   learner reaches it. An item is a `target_form` (target language only, what a persona says) plus English
@@ -61,7 +75,8 @@ every model call (no API key).
   model call, and picks up any messages sent meanwhile. The page shows "… is typing" and polls
   `/chat/{id}/thread` until the reply lands; a reply that still fails offers "Try again".
 - **Proactive messages** (`scripts/send_daily_messages.py`, run hourly): a persona you talk to a lot may
-  text you first when they're free.
+  text you first, in your thread with them, when they're free. Never a persona whose last message you
+  haven't answered, and no new outreach until you've written something since the previous one.
 - **Daily reminder email** (`app/notifications/reminders.py`): once a day at the learner's chosen time
   (noon in the server's timezone by default), an email says who's waiting for a reply, or nudges them
   back. A loop inside the web app checks every minute; each day's send is claimed in the database first,

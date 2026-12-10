@@ -11,6 +11,19 @@
       {%- endfor -%}
     {%- else -%}{{ message.text }}{%- endif -%}
   </div>
+  {% set note = message.correction %}
+  {% if note and note.kind in ("fix", "better") %}
+  <div class="correction" role="note" aria-label="{{ 'Correction' if note.kind == 'fix' else 'A more natural way to say it' }}">
+    <span class="correction-mark" aria-hidden="true">{{ "✎" if note.kind == "fix" else "↻" }}</span>
+    <span class="correction-body"><span class="correction-text" dir="auto">{{ note.corrected }}</span>
+    {%- if note.explanation %}<span class="correction-why" dir="auto">{{ note.explanation }}</span>{% endif %}</span>
+  </div>
+  {% elif note and note.kind == "praise" %}
+  <div class="correction praise" role="note" aria-label="Well done">
+    <span class="correction-mark" aria-hidden="true">✓</span>
+    <span class="correction-body"><span class="correction-why" dir="auto">{{ note.explanation }}</span></span>
+  </div>
+  {% endif %}
   {% if entry.ends_group %}<div class="meta {{ message.role }}">{{ entry.time }}</div>{% endif %}
   {% endfor %}
   {% if conversation.reply_status == "pending" %}

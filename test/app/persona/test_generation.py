@@ -89,3 +89,31 @@ def test__fill_persona_roster_rejects_an_invalid_timezone(use_fake_llm: FakeLLMC
 
     with pytest.raises(ValueError, match="IANA"):
         fill_persona_roster("fra")
+
+
+def test__fill_persona_roster_makes_everyone_a_native_speaker_but_one_in_a_new_roster(
+    use_fake_llm: FakeLLMClient,
+) -> None:
+    use_fake_llm.judge_responses[_GeneratedPersonas] = _respond_with_requested_count
+
+    fill_persona_roster("fra")
+
+    regular = [
+        system for system, _ in use_fake_llm.judge_calls_for(_GeneratedPersonas) if "is a native speaker" in system
+    ]
+    assert len(regular) == REGULAR_ROSTER_SIZE // 5
+    assert [("non-native" in system) for system in regular] == [False] * (len(regular) - 1) + [True]
+
+
+def test__fill_persona_roster_tops_up_with_native_speakers_unlike_the_existing_ones(
+    use_fake_llm: FakeLLMClient,
+) -> None:
+    make_persona(name="Léa Fabre")
+    make_persona(is_beginner_teacher=True)
+    use_fake_llm.judge_responses[_GeneratedPersonas] = _respond_with_requested_count
+
+    fill_persona_roster("fra")
+
+    for system, user in use_fake_llm.judge_calls_for(_GeneratedPersonas):
+        assert "non-native" not in system  # the exception is for a brand-new roster only
+        assert "Léa Fabre" in user

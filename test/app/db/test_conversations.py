@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import sqlite3
+
+import pytest
+
 from app.db.conversations import (
     add_conversation_targets,
     add_item_event,
@@ -13,26 +17,32 @@ from app.db.conversations import (
     get_conversation,
     get_judged_item_ids,
     get_last_messages,
+    get_last_user_message_at,
+    get_message_correction,
     get_messages,
     get_messages_missing_readings,
     get_messages_with_persona_after,
     get_most_recent_conversation_with_persona,
     get_most_recent_persona_id,
     get_persona_engagement_token_counts,
+    get_personas_awaiting_reply,
     get_recent_target_item_ids,
     get_recent_topics,
     get_shown_item_ids,
+    get_thread_activity,
     get_unanswered_user_messages,
     list_conversations,
     list_pending_reply_conversation_ids,
     record_opening_message,
     record_reply,
     release_reply_if_caught_up,
+    restart_conversation,
     set_conversation_topic,
+    set_message_correction,
     set_message_readings,
 )
 from app.db.milestones import create_milestone
-from app.db.models import ReadingSpan
+from app.db.models import Correction, ReadingSpan
 from app.db.skills import create_skill_item
 from app.db.users import create_user
 from test.factories import make_persona as _make_persona
@@ -159,7 +169,7 @@ def test__get_persona_engagement_token_counts_sums_across_multiple_conversations
     user = create_user("alice", "pw", "Alice", "eng", "fra")
     persona = _make_persona()
     first = create_conversation(user.id, persona.id, "travel", [])
-    second = create_conversation(user.id, persona.id, "cooking", [])
+    second = create_conversation(user.id, persona.id, "cooking", [], native_lang="spa")  # another pair's thread
     add_message(first.id, "user", "one two")
     add_message(second.id, "user", "three four five")
 
@@ -170,7 +180,7 @@ def test__get_most_recent_conversation_with_persona_found_and_missing() -> None:
     user = create_user("alice", "pw", "Alice", "eng", "fra")
     persona_a = _make_persona()
     persona_b = _make_persona()
-    create_conversation(user.id, persona_a.id, "first", [])
+    create_conversation(user.id, persona_a.id, "first", [], native_lang="spa")
     latest = create_conversation(user.id, persona_a.id, "second", [])
 
     assert get_most_recent_conversation_with_persona(user.id, persona_a.id) == latest
@@ -297,8 +307,8 @@ def test__get_recent_target_item_ids_covers_only_the_latest_conversations_of_tha
     create_user("alice", "pw", "Alice", "eng", "fra")
     persona_id = _make_persona().id
     create_conversation(1, persona_id, "a", [1])
-    create_conversation(1, persona_id, "b", [2])
-    create_conversation(1, persona_id, "c", [3, 4])
+    create_conversation(1, _make_persona().id, "b", [2])
+    create_conversation(1, _make_persona().id, "c", [3, 4])
     create_conversation(1, _make_persona(target_lang="jpn").id, "d", [5])
     create_conversation(1, persona_id, "e", [6], native_lang="spa")
 
@@ -397,7 +407,7 @@ def test__list_conversations_orders_by_latest_activity() -> None:
 def test__get_most_recent_conversation_with_persona_can_exclude_one() -> None:
     user = create_user("carol", "pw", "Carol", "eng", "fra")
     persona = _make_persona()
-    earlier = create_conversation(user.id, persona.id, "first", [])
+    earlier = create_conversation(user.id, persona.id, "first", [], native_lang="spa")
     current = create_conversation(user.id, persona.id, "second", [])
 
     found = get_most_recent_conversation_with_persona(user.id, persona.id, exclude_conversation_id=current.id)
@@ -453,3 +463,83 @@ def test__set_conversation_topic_changes_only_that_conversation() -> None:
     set_conversation_topic(conversation_id, "japanese history")
 
     assert get_conversation(conversation_id).topic == "japanese history"  # type: ignore[union-attr]
+
+
+def test__a_learner_has_one_thread_per_persona_in_each_pair() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    persona_id = _make_persona().id
+    create_conversation(1, persona_id, "a", [])
+    create_conversation(1, persona_id, "b", [], native_lang="spa")  # another pair: its own thread
+
+    with pytest.raises(sqlite3.IntegrityError):
+        create_conversation(1, persona_id, "c", [])
+
+
+def test__restart_conversation_gives_the_thread_a_new_brief_and_session() -> None:
+    conversation_id = _conversation()
+    record_opening_message(conversation_id, "s1", "Salut !")
+    asked = add_message(conversation_id, "user", "Ça va ?")
+    before = get_conversation(conversation_id)
+
+    assert restart_conversation(conversation_id, "music", [7], [3], is_proactive=True)
+
+    after = get_conversation(conversation_id)
+    assert before is not None and after is not None
+    assert (after.topic, after.target_item_ids, after.engagement_topic_ids) == ("music", [7], [3])
+    assert after.is_proactive and after.claude_session_id is None and after.reply_status == "idle"
+    assert after.answered_through_message_id == asked.id  # picked back up: what was said is behind them
+    assert after.started_at > before.started_at
+    assert [m.text for m in get_messages(conversation_id)] == ["Salut !", "Ça va ?"]  # the thread stays
+
+
+def test__restart_conversation_leaves_a_thread_with_a_reply_on_its_way() -> None:
+    conversation_id = _conversation()
+    assert claim_reply(conversation_id)
+
+    assert not restart_conversation(conversation_id, "music", [], [], is_proactive=False)
+    assert get_conversation(conversation_id).topic == "travel"  # type: ignore[union-attr]
+
+
+def test__get_personas_awaiting_reply_are_those_who_wrote_last() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    waiting, answered, typing, silent = (_make_persona().id for _ in range(4))
+    add_message(create_conversation(1, waiting, "a", []).id, "assistant", "Tu es là ?")
+    answered_id = create_conversation(1, answered, "b", []).id
+    add_message(answered_id, "assistant", "Salut")
+    add_message(answered_id, "user", "Salut !")
+    claim_reply(create_conversation(1, typing, "c", []).id)
+    create_conversation(1, silent, "d", [])
+
+    assert get_personas_awaiting_reply(1) == {waiting, typing}
+
+
+def test__get_thread_activity_is_the_latest_message_or_the_start() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    talked, quiet = _make_persona().id, _make_persona().id
+    message = add_message(create_conversation(1, talked, "a", []).id, "user", "Bonjour")
+    quiet_thread = create_conversation(1, quiet, "b", [])
+    create_conversation(1, _make_persona().id, "c", [], native_lang="spa")  # another pair
+
+    assert get_thread_activity(1, "eng") == {talked: message.created_at, quiet: quiet_thread.started_at}
+
+
+def test__get_last_user_message_at_spans_every_conversation() -> None:
+    create_user("alice", "pw", "Alice", "eng", "fra")
+    assert get_last_user_message_at(1) is None
+    add_message(create_conversation(1, _make_persona().id, "a", []).id, "user", "Un")
+    later = add_message(create_conversation(1, _make_persona().id, "b", []).id, "user", "Deux")
+    add_message(create_conversation(1, _make_persona().id, "c", []).id, "assistant", "Trois")
+
+    assert get_last_user_message_at(1) == later.created_at
+
+
+def test__a_message_keeps_its_first_correction_and_threads_carry_it() -> None:
+    conversation_id = _conversation()
+    message = add_message(conversation_id, "user", "Je suis allé au magasin hier et j'ai acheté du pain")
+    fix = Correction(kind="fix", corrected="Je suis allée", explanation="Avec être, le participe s'accorde.")
+
+    set_message_correction(message.id, fix)
+    set_message_correction(message.id, Correction(kind="none"))
+
+    assert get_message_correction(message.id) == fix
+    assert get_messages(conversation_id)[0].correction == fix
