@@ -4,7 +4,7 @@ import json
 import sqlite3
 
 from app.db.connection import get_connection
-from app.db.models import Conversation, Correction, ItemOutcome, Message, MessageRole, ReadingSpan
+from app.db.models import Conversation, Correction, ItemOutcome, Message, MessageRole, Proficiency, ReadingSpan
 
 
 def _row_to_conversation(row: sqlite3.Row) -> Conversation:
@@ -22,6 +22,7 @@ def _row_to_conversation(row: sqlite3.Row) -> Conversation:
         reply_error=row["reply_error"],
         answered_through_message_id=row["answered_through_message_id"],
         started_at=row["started_at"],
+        proficiency=row["proficiency"],
     )
 
 
@@ -275,6 +276,17 @@ def get_last_user_message_at(user_id: int) -> str | None:
         ).fetchone()
     at: str | None = row["at"]
     return at
+
+
+def set_conversation_level(conversation_id: int, proficiency: Proficiency | None, target_item_ids: list[int]) -> None:
+    """Sets the conversation's own level (None: back to the learner's) and its targets for that level - the
+    targets only if no reply is being written right now, as that reply job works from the current ones."""
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE conversations SET proficiency = ?, target_item_ids_json = "
+            "CASE WHEN reply_status = 'pending' THEN target_item_ids_json ELSE ? END WHERE id = ?",
+            (proficiency, json.dumps(target_item_ids), conversation_id),
+        )
 
 
 def set_conversation_topic(conversation_id: int, topic: str) -> None:

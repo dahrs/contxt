@@ -13,8 +13,26 @@
       <p class="chat-subtitle">
         <span class="topic-tag" id="topic-tag" title="What you're talking about">{{ conversation.topic }}</span>
         {%- if persona_status %} <span class="persona-status">· {{ persona_status }}</span>{% endif %}
+        {%- if conversation.proficiency %} <span class="persona-status">· {{ levels[conversation.proficiency].label }}</span>{% endif %}
       </p>
     </div>
+    <details class="header-menu" id="level-menu">
+      <summary class="icon-button" aria-label="Level of this conversation" title="Level of this conversation">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-5M12 20V10M19 20V4"/></svg>
+      </summary>
+      <form method="post" action="/chat/{{ conversation.id }}/level" class="header-menu-panel stack">
+        <label>Level of this conversation
+          <span class="hint">What you've learned and have to review stays the same across all your conversations.</span>
+          <select name="proficiency">
+            <option value=""{% if not conversation.proficiency %} selected{% endif %}>My level - {{ own_level.label }}</option>
+            {% for key, level in levels.items() %}
+            <option value="{{ key }}"{% if conversation.proficiency == key %} selected{% endif %}>{{ level.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="small">Apply</button>
+      </form>
+    </details>
     <a href="/chat/{{ conversation.id }}/delete" class="icon-button chat-action" aria-label="Delete this conversation" title="Delete this conversation">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
     </a>

@@ -35,8 +35,14 @@
         </select>
       </label>
     </div>
-    <label class="checkbox"><input type="checkbox" name="absolute_beginner" value="true"{% if form.absolute_beginner %} checked{% endif %}> I'm a complete beginner in this language</label>
-    <p class="hint">A complete beginner's first conversation is with a teacher who can explain things in the language you speak.</p>
+    <label>Your level in this language
+      <select name="proficiency" required>
+        {% for key, level in levels.items() %}
+        <option value="{{ key }}"{% if (form.proficiency or "beginner") == key %} selected{% endif %}>{{ level.label }} - {{ level.description }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">Conversations start there and move up as you progress. Change it any time in Settings, or set a different level for one conversation.</span>
+    </label>
     <button type="submit">Start learning</button>
   </form>
 </div>

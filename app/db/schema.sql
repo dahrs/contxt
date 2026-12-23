@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS user_pairs (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     native_lang TEXT NOT NULL,
     target_lang TEXT NOT NULL,
-    is_absolute_beginner INTEGER NOT NULL DEFAULT 0,
+    -- How well they say they know it (see app/curriculum/levels.py): where their conversations start.
+    proficiency TEXT NOT NULL DEFAULT 'beginner'
+        CHECK (proficiency IN ('complete_beginner', 'beginner', 'intermediate', 'upper_intermediate', 'advanced')),
     reading_help TEXT,
     added_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     PRIMARY KEY (user_id, native_lang, target_lang)
@@ -146,7 +148,10 @@ CREATE TABLE IF NOT EXISTS conversations (
     reply_status TEXT NOT NULL DEFAULT 'idle' CHECK (reply_status IN ('idle', 'pending', 'failed')),
     reply_error TEXT,
     answered_through_message_id INTEGER NOT NULL DEFAULT 0,
-    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))  -- of the current brief
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),  -- of the current brief
+    -- A level set for this conversation alone; NULL: it follows the learner's level in the pair.
+    proficiency TEXT
+        CHECK (proficiency IN ('complete_beginner', 'beginner', 'intermediate', 'upper_intermediate', 'advanced'))
 );
 
 CREATE TABLE IF NOT EXISTS messages (

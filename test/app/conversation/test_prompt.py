@@ -21,7 +21,7 @@ def _user(native_lang: str = "fra", target_lang: str = "jpn") -> User:
         display_name="Alice",
         native_lang=native_lang,
         target_lang=target_lang,
-        is_absolute_beginner=False,
+        proficiency="beginner",
         email=None,
         last_proactive_sent_at=None,
         reading_help=None,
@@ -171,10 +171,10 @@ def test__first_contact_and_elapsed_time_are_stated() -> None:
     assert "3 days ago" in build_system_prompt(_context(time_since_last_contact=timedelta(days=3)))
 
 
-def test__no_expressions_and_complete_curriculum_says_so() -> None:
+def test__no_expressions_and_nothing_left_at_this_level_says_so() -> None:
     prompt = build_system_prompt(_context(new_items=[], review_items=[], learner=_learner(curriculum_complete=True)))
 
-    assert "covered everything this app teaches" in prompt
+    assert "nothing new to teach them at this level" in prompt
     assert "Expressions to use yourself" not in prompt
 
 

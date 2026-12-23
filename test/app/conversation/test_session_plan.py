@@ -3,6 +3,7 @@ from __future__ import annotations
 from app.config import settings
 from app.conversation.session_plan import assess_learner, plan_session, prepare_curriculum
 from app.curriculum.generation import _GeneratedItem, _GeneratedItems
+from app.curriculum.levels import fixed_scope
 from app.db.conversations import create_conversation
 from app.db.engagement import add_engagement_topic, get_unsurfaced_engagement_topics
 from app.db.generation_jobs import get_job, start_job
@@ -166,3 +167,65 @@ def test__plan_session_still_works_when_content_generation_fails(use_fake_llm: F
 
     assert brief.target_item_ids == []
     assert get_job(f"skill_items:eng:fra:{basics.id}").status == "failed"  # type: ignore[union-attr]
+
+
+def _a1_to_b1_curriculum() -> tuple[SkillItem, SkillItem, SkillItem]:
+    """One item each at A1, A2 and B1, every milestone requiring the one before."""
+    a1 = make_milestone("Basics", cefr_level="A1")
+    a2 = make_milestone("Plans", cefr_level="A2", prerequisite_ids=[a1.id])
+    b1 = make_milestone("Opinions", cefr_level="B1", prerequisite_ids=[a2.id])
+    return make_item(a1, "salut"), make_item(a2, "on se voit"), make_item(b1, "à mon avis")
+
+
+def test__an_intermediate_learner_starts_past_the_earlier_milestones() -> None:
+    user = make_user(proficiency="intermediate")
+    _, _, opinion = _a1_to_b1_curriculum()
+
+    assert plan_session(user).target_item_ids == [opinion.id]
+    assert assess_learner(user).level == "B1"
+
+
+def test__prepare_curriculum_skips_milestones_below_the_learners_level(use_fake_llm: FakeLLMClient) -> None:
+    user = make_user(proficiency="intermediate")
+    basics = make_milestone("Basics", cefr_level="A2")
+    opinions = make_milestone("Opinions", cefr_level="B1", prerequisite_ids=[basics.id])
+    use_fake_llm.judge_responses[_GeneratedItems] = _GeneratedItems(
+        items=[_GeneratedItem(key="avis", type="vocab", target_form="à mon avis", notes="in my opinion")]
+    )
+
+    prepare_curriculum(user)
+
+    assert has_milestone_items("eng", "fra", opinions.id)
+    assert not has_milestone_items("eng", "fra", basics.id)
+
+
+def test__an_advanced_learner_gets_nothing_new_and_is_talked_to_at_c1() -> None:
+    user = make_user(proficiency="advanced")
+    _a1_to_b1_curriculum()
+
+    learner = assess_learner(user)
+
+    assert (learner.level, learner.curriculum_complete) == ("C1", True)
+    assert plan_session(user).target_item_ids == []
+
+
+def test__progress_past_the_starting_level_carries_the_learner_on() -> None:
+    user = make_user(proficiency="beginner")
+    greeting, plan, opinion = _a1_to_b1_curriculum()
+    introduce_items(user.id, [greeting, plan])
+
+    assert assess_learner(user).level == "B1"
+    assert opinion.id in plan_session(user).target_item_ids
+
+
+def test__a_conversation_set_to_a_lower_level_works_on_the_same_progress_within_that_level() -> None:
+    user = make_user(proficiency="intermediate")
+    greeting, plan, opinion = _a1_to_b1_curriculum()
+    introduce_items(user.id, [greeting, opinion])  # due for review now, whatever the conversation
+
+    easy = fixed_scope("beginner")
+    assert assess_learner(user, easy).level == "A2"
+    # Its reviews leave out the B1 item, and its new item is the A2 one the learner hasn't had.
+    assert plan_session(user, easy).target_item_ids == [greeting.id, plan.id]
+    # The learner's own level reviews everything they've had and adds nothing below B1.
+    assert plan_session(user).target_item_ids == [greeting.id, opinion.id]

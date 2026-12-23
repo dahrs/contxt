@@ -18,6 +18,7 @@ from app.conversation.prompt import (
 from app.conversation.review import review_reply
 from app.conversation.session_plan import assess_learner, plan_session, select_target_items
 from app.conversation.signals import TurnAssessment, apply_outcomes, assess_turn, record_exposures
+from app.curriculum.levels import conversation_scope, fixed_scope, pair_scope
 from app.db.conversations import (
     add_conversation_targets,
     claim_reply,
@@ -37,13 +38,14 @@ from app.db.conversations import (
     record_reply,
     release_reply_if_caught_up,
     restart_conversation,
+    set_conversation_level,
     set_conversation_topic,
     set_message_correction,
 )
 from app.db.engagement import get_engagement_topics
 from app.db.memory import get_introduced_item_ids
 from app.db.milestones import get_milestone
-from app.db.models import Conversation, Correction, Message, Milestone, Persona, SkillItem, User
+from app.db.models import Conversation, Correction, Message, Milestone, Persona, Proficiency, SkillItem, User
 from app.db.personas import get_persona
 from app.db.skills import get_skill_items
 from app.db.users import get_interests, get_user_for_pair
@@ -84,7 +86,7 @@ def open_conversation(user: User, persona: Persona, *, is_proactive: bool = Fals
     already on its way is returned as it is."""
     existing = get_most_recent_conversation_with_persona(user.id, persona.id, native_lang=user.native_lang)
     if existing is not None:
-        brief = plan_session(user)
+        brief = plan_session(user, conversation_scope(user, existing))
         restarted = restart_conversation(
             existing.id,
             brief.topic,
@@ -95,7 +97,7 @@ def open_conversation(user: User, persona: Persona, *, is_proactive: bool = Fals
         if not restarted:
             log.info("conversation %d already has a reply on its way; not picking it back up", existing.id)
         return get_conversation(existing.id) or existing
-    brief = plan_session(user)
+    brief = plan_session(user, pair_scope(user.proficiency))
     return create_conversation(
         user.id,
         persona.id,
@@ -105,6 +107,23 @@ def open_conversation(user: User, persona: Persona, *, is_proactive: bool = Fals
         is_proactive=is_proactive,
         native_lang=user.native_lang,
     )
+
+
+def change_conversation_level(conversation: Conversation, proficiency: Proficiency | None) -> None:
+    """Sets a level for this conversation alone (None: back to the learner's own) and re-picks what it
+    practises to suit it - from the same record of what they've seen and have due, shared by every
+    conversation in the pair. Takes effect from the persona's next message."""
+    user, _ = _participants(conversation)
+    scope = fixed_scope(proficiency) if proficiency is not None else pair_scope(user.proficiency)
+    targets = select_target_items(
+        user,
+        exclude_ids=set(),
+        max_due=settings.max_due_items_per_session,
+        max_new=settings.new_items_per_session,
+        scope=scope,
+    )
+    set_conversation_level(conversation.id, proficiency, targets)
+    log.info("conversation %d: level set to %s; targets %s", conversation.id, proficiency or "the learner's", targets)
 
 
 def schedule_reply(conversation_id: int) -> None:
@@ -206,7 +225,7 @@ def _deliver_opening(conversation: Conversation) -> None:
     context = PromptContext(
         user=user,
         persona=persona,
-        learner=assess_learner(user),
+        learner=assess_learner(user, conversation_scope(user, conversation)),
         topic=conversation.topic,
         new_items=new_items,
         review_items=review_items,
@@ -235,23 +254,26 @@ def _deliver_opening(conversation: Conversation) -> None:
         log.info("conversation %d already had an opening message; dropped a duplicate", conversation.id)
 
 
-def _top_up_targets(conversation_id: int, user: User, targets: list[SkillItem], covered: set[int]) -> list[SkillItem]:
+def _top_up_targets(
+    conversation: Conversation, user: User, targets: list[SkillItem], covered: set[int]
+) -> list[SkillItem]:
     """Keeps a long conversation (or the teacher's standing thread) teaching: once every target item has
     been shown or used and the learner has had time with them, adds the next ones from their curriculum."""
     if any(item.id not in covered for item in targets):
         return targets
-    if count_user_messages(conversation_id) < _USER_MESSAGES_PER_TARGET * len(targets):
+    if count_user_messages(conversation.id) < _USER_MESSAGES_PER_TARGET * len(targets):
         return targets
     added_ids = select_target_items(
         user,
         exclude_ids={item.id for item in targets},
         max_due=_TOP_UP_MAX_DUE,
         max_new=settings.new_items_per_session,
+        scope=conversation_scope(user, conversation),
     )
     if not added_ids:
         return targets
-    add_conversation_targets(conversation_id, added_ids)
-    log.info("conversation %d: added target items %s", conversation_id, added_ids)
+    add_conversation_targets(conversation.id, added_ids)
+    log.info("conversation %d: added target items %s", conversation.id, added_ids)
     return targets + get_skill_items(added_ids)
 
 
@@ -260,7 +282,7 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         raise ValueError(f"conversation {conversation.id} has no session to reply in")
     user, persona = _participants(conversation)
     llm = get_llm_client()
-    level = assess_learner(user).level
+    level = assess_learner(user, conversation_scope(user, conversation)).level
 
     earlier = [m for m in get_messages(conversation.id) if m.id < unanswered[0].id]
     previous = next((m for m in reversed(earlier) if m.role == "assistant"), None)
@@ -297,7 +319,7 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
     shown |= set(assessment.shown_item_ids)
     judged |= {outcome.item_id for outcome in assessment.outcomes}
 
-    targets = _top_up_targets(conversation.id, user, targets, shown | judged)
+    targets = _top_up_targets(conversation, user, targets, shown | judged)
     reminder = build_turn_reminder(
         persona,
         user,

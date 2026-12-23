@@ -28,6 +28,7 @@ def _user(*, email: str | None = "alice@example.com", enabled: bool = True, time
             reminder_time=time,
             timezone="America/Toronto",
             reading_help=None,
+            proficiency="beginner",
         ),
     )
     refreshed = get_user_by_id(user.id)

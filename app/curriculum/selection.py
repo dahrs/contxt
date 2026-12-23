@@ -8,21 +8,26 @@ _RECENCY_PENALTY = 0.3
 
 
 def compute_unlocked_milestones(
-    milestones: list[Milestone], introduced_counts: dict[int, int], total_counts: dict[int, int], threshold: float
+    milestones: list[Milestone],
+    introduced_counts: dict[int, int],
+    total_counts: dict[int, int],
+    threshold: float,
+    known_ids: frozenset[int] = frozenset(),
 ) -> set[int]:
     """A milestone with no prerequisites is always unlocked. Otherwise it unlocks once every
     prerequisite milestone has *introduced* (not necessarily mastered - FSRS mastery is an
     ongoing moving target, gating on perfect retention would stall progress) at least `threshold`
     of its own items. total_counts.get(id, 1) defaults the denominator to 1 (not 0) so a
     prerequisite with no generated content yet doesn't produce a division error or a vacuous
-    unlock - it just can't be satisfied until content exists for it."""
+    unlock - it just can't be satisfied until content exists for it. A prerequisite in `known_ids` (below
+    the learner's level) counts as satisfied whatever its counts."""
     unlocked: set[int] = set()
     for milestone in milestones:
         if not milestone.prerequisite_ids:
             unlocked.add(milestone.id)
             continue
         ratios_met = all(
-            introduced_counts.get(prereq_id, 0) / total_counts.get(prereq_id, 1) >= threshold
+            prereq_id in known_ids or introduced_counts.get(prereq_id, 0) / total_counts.get(prereq_id, 1) >= threshold
             for prereq_id in milestone.prerequisite_ids
         )
         if ratios_met:

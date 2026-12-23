@@ -107,7 +107,7 @@ def test__each_pair_lists_only_its_own_conversations(client: TestClient, use_fak
     make_persona(target_lang="jpn", name="Yuki")
     french = create_conversation(user.id, camille.id, "travel", [])
     add_message(french.id, "assistant", "Tu fais quoi ce soir ?")
-    add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=False)
+    add_user_pair(user.id, "eng", "jpn", proficiency="beginner")
     switch_pair(user.id, "eng", "jpn")
     login(client)
 
@@ -142,7 +142,7 @@ def test__a_beginner_in_a_new_pair_starts_with_the_teacher(client: TestClient, u
     make_persona(target_lang="jpn", name="Yuki")
     make_persona(target_lang="jpn", name="Sensei", is_beginner_teacher=True)
     login(client)
-    client.post("/languages/add", data={"native_lang": "eng", "target_lang": "jpn", "absolute_beginner": "true"})
+    client.post("/languages/add", data={"native_lang": "eng", "target_lang": "jpn", "proficiency": "complete_beginner"})
 
     page = client.get(client.post("/chat/new", follow_redirects=False).headers["location"])
 
@@ -158,7 +158,7 @@ def test__each_pair_has_its_own_teacher_thread(client: TestClient, use_fake_llm:
     login(client)
     french_thread = client.post("/chat/teacher", follow_redirects=False).headers["location"]
 
-    add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=False)
+    add_user_pair(user.id, "eng", "jpn", proficiency="beginner")
     client.post("/languages/switch", data={"pair": "eng:jpn"})
     english_thread = client.post("/chat/teacher", follow_redirects=False).headers["location"]
 
@@ -170,7 +170,7 @@ def test__each_pair_has_its_own_teacher_thread(client: TestClient, use_fake_llm:
 def test__opening_a_conversation_of_another_pair_switches_to_it(client: TestClient) -> None:
     user = make_user()
     yuki = make_persona(target_lang="jpn", name="Yuki")
-    add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=False)
+    add_user_pair(user.id, "eng", "jpn", proficiency="beginner")
     conversation = create_conversation(user.id, yuki.id, "food", [], native_lang="eng")
     login(client)
 
@@ -185,7 +185,7 @@ def test__a_reply_is_written_for_the_conversations_pair_whichever_the_learner_is
 ) -> None:
     user = make_user()
     camille = make_persona(name="Camille")
-    add_user_pair(user.id, "spa", "jpn", is_absolute_beginner=False)
+    add_user_pair(user.id, "spa", "jpn", proficiency="beginner")
     switch_pair(user.id, "spa", "jpn")
     conversation = create_conversation(user.id, camille.id, "travel", [], native_lang="eng")
     use_fake_llm.generate_response = ("Salut !", "cli-session-1")

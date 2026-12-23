@@ -215,6 +215,18 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 8;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- The complete-beginner checkbox becomes a level per pair, and a conversation can have its own.
+    ALTER TABLE user_pairs ADD COLUMN proficiency TEXT NOT NULL DEFAULT 'beginner'
+        CHECK (proficiency IN ('complete_beginner', 'beginner', 'intermediate', 'upper_intermediate', 'advanced'));
+    UPDATE user_pairs SET proficiency = 'complete_beginner' WHERE is_absolute_beginner = 1;
+    ALTER TABLE user_pairs DROP COLUMN is_absolute_beginner;
+    ALTER TABLE conversations ADD COLUMN proficiency TEXT
+        CHECK (proficiency IN ('complete_beginner', 'beginner', 'intermediate', 'upper_intermediate', 'advanced'));
+    PRAGMA user_version = 9;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

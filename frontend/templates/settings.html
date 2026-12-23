@@ -48,6 +48,22 @@
     </fieldset>
 
     <fieldset>
+      <legend>Your level in {{ languages }}</legend>
+      <p class="hint">Where your conversations start - they move up as you progress. A conversation can also have a level of its own (the bars at the top of it); what you've learned and have to review is the same in all of them.</p>
+      <div class="choice-list">
+        {% for key, level in levels.items() %}
+        <label class="choice">
+          <input type="radio" name="proficiency" value="{{ key }}"{% if form.proficiency == key %} checked{% endif %}>
+          <span class="choice-body">
+            <span class="choice-title">{{ level.label }}</span>
+            <span class="hint">{{ level.description }}</span>
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <fieldset>
       <legend>Reading help for {{ languages }}</legend>
       {% if reading_options is none %}
       <p class="setting-info">Working out which kinds of reading help suit {{ languages }} - reload this page in a minute.</p>

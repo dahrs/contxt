@@ -45,9 +45,18 @@ every model call (no API key).
   standing thread keep teaching. The same judge call tracks the subject: a conversation starts around one
   of the learner's interests (the label next to the persona's name), and when the learner moves it
   elsewhere, the label follows and the persona is told to go along rather than steer back.
+- **Levels** (`app/curriculum/levels.py`): each pair has a level the learner picks at signup or when
+  adding the pair, and can change in Settings - complete beginner (first conversation with the teacher),
+  beginner (A1-A2), intermediate (B1), upper intermediate (B2), advanced (C1-C2). It's a starting point:
+  milestones below it count as known (no content generated for them, nothing new from them, and they
+  don't hold back later ones), and progress takes the learner past it. A conversation can also be set to
+  a level of its own (the bars in its header): it then stays within that level - new items and reviews
+  only from milestones up to it, the persona and corrector pitched at it - and its targets are re-picked
+  when the level changes. What the learner has seen, practised and has due stays one record per pair,
+  shared by all its conversations, whatever their levels.
 - **Several language pairs** (`app/routes/languages.py`): a learner can add any pair of languages the
   app knows - French -> Japanese and English -> Japanese are two pairs, as is English -> Spanish. Each
-  pair has its own conversations, curriculum progress, beginner setting, reading help and teacher thread
+  pair has its own conversations, curriculum progress, level, reading help and teacher thread
   (`user_pairs`; a conversation records its pair's native language, the target being its persona's).
   Personas belong to a target language, so pairs with the same target share them, and a persona's
   memory of the learner too. `users.native_lang`/`target_lang` are the pair they're on; the conversation

@@ -19,16 +19,16 @@ _PROACTIVE_CANDIDATE_COUNT = 4
 
 
 def is_first_conversation(user: User) -> bool:
-    """In the pair they're on: each pair starts afresh (an absolute beginner's first conversation in it
+    """In the pair they're on: each pair starts afresh (a complete beginner's first conversation in it
     goes to the teacher)."""
     return len(list_conversations(user.id, (user.native_lang, user.target_lang))) == 0
 
 
 def select_persona(user: User) -> Persona:
-    """The absolute-beginner's very first conversation goes to the dedicated beginner-teacher
+    """A complete beginner's very first conversation goes to the dedicated beginner-teacher
     persona; every other conversation (including a former beginner's second one onward) draws
     from the regular roster, avoiding whichever persona was used most recently for variety."""
-    if user.is_absolute_beginner and is_first_conversation(user):
+    if user.proficiency == "complete_beginner" and is_first_conversation(user):
         beginner_teacher = get_beginner_teacher_persona(user.target_lang)
         if beginner_teacher is not None:
             return beginner_teacher

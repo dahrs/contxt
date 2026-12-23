@@ -10,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
+from app.curriculum.levels import DEFAULT_PROFICIENCY, PROFICIENCY_LEVELS, parse_proficiency
 from app.db.models import User, UserPair
 from app.db.users import add_user_pair, list_user_pairs, switch_pair
 from app.languages import LANGUAGE_NAMES, language_name
@@ -64,6 +65,7 @@ def _add_page(request: Request, user: User, form: dict[str, object], error: str 
         {
             "languages": _languages(),
             "learning": [pair_name(p.native_lang, p.target_lang) for p in list_user_pairs(user.id)],
+            "levels": PROFICIENCY_LEVELS,
             "form": form,
             "error": error,
         },
@@ -73,7 +75,7 @@ def _add_page(request: Request, user: User, form: dict[str, object], error: str 
 
 @router.get("/languages/add")
 def add_pair_page(request: Request, user: User = Depends(require_user)) -> Response:
-    form: dict[str, object] = {"native_lang": user.native_lang, "target_lang": "", "absolute_beginner": False}
+    form: dict[str, object] = {"native_lang": user.native_lang, "target_lang": "", "proficiency": DEFAULT_PROFICIENCY}
     return _add_page(request, user, form, None, 200)
 
 
@@ -82,21 +84,24 @@ def add_pair(
     request: Request,
     native_lang: str = Form(""),
     target_lang: str = Form(""),
-    absolute_beginner: bool = Form(False),
+    proficiency: str = Form(DEFAULT_PROFICIENCY),
     user: User = Depends(require_user),
 ) -> Response:
     form: dict[str, object] = {
         "native_lang": native_lang,
         "target_lang": target_lang,
-        "absolute_beginner": absolute_beginner,
+        "proficiency": proficiency,
     }
     if native_lang not in LANGUAGE_NAMES or target_lang not in LANGUAGE_NAMES:
         return _add_page(request, user, form, "Please pick both languages from the lists.", 400)
+    level = parse_proficiency(proficiency)
+    if level is None:
+        return _add_page(request, user, form, "Please choose your level.", 400)
     if native_lang == target_lang:
         return _add_page(request, user, form, "Please pick two different languages.", 400)
     if _find_pair(user, pair_key(native_lang, target_lang)) is not None:
         return _add_page(request, user, form, f"You're already learning {pair_name(native_lang, target_lang)}.", 400)
-    add_user_pair(user.id, native_lang, target_lang, is_absolute_beginner=absolute_beginner)
+    add_user_pair(user.id, native_lang, target_lang, proficiency=level)
     switch_pair(user.id, native_lang, target_lang)
     log.info("user %s started learning %s -> %s", user.id, native_lang, target_lang)
     return _redirect("/chat")  # shows the wait screen if the target language's personas aren't there yet

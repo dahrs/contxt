@@ -19,6 +19,9 @@ ReplyStatus = Literal["idle", "pending", "failed"]
 ReadingHelpTarget = Literal["logographs", "words"]
 ReadingHelpDisplay = Literal["above", "inline"]
 READING_HELP_OFF = "off"
+# How well a learner says they know a language (per pair), or the level a conversation is set to - see
+# app/curriculum/levels.py for what each one means.
+Proficiency = Literal["complete_beginner", "beginner", "intermediate", "upper_intermediate", "advanced"]
 
 
 class User(BaseModel):
@@ -31,7 +34,7 @@ class User(BaseModel):
     display_name: str
     native_lang: str
     target_lang: str
-    is_absolute_beginner: bool  # per pair
+    proficiency: Proficiency  # per pair: where they start; their progress takes them on from there
     email: str | None
     last_proactive_sent_at: str | None
     reading_help: str | None  # per pair. None: the pair's default; 'off'; or a ReadingHelpOption key
@@ -47,7 +50,7 @@ class UserPair(BaseModel):
 
     native_lang: str
     target_lang: str
-    is_absolute_beginner: bool
+    proficiency: Proficiency
     reading_help: str | None
     added_at: str
 
@@ -71,6 +74,7 @@ class UserSettings(BaseModel):
     reminder_time: str
     timezone: str
     reading_help: str | None
+    proficiency: Proficiency  # of the pair they're on
 
     @field_validator("display_name")
     @classmethod
@@ -152,6 +156,7 @@ class Conversation(BaseModel):
     reply_error: str | None
     answered_through_message_id: int
     started_at: str
+    proficiency: Proficiency | None = None  # a level set for this conversation; None: the learner's own
 
 
 class ReadingHelpOption(BaseModel):

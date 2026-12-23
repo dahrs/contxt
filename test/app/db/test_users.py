@@ -28,13 +28,13 @@ def test__create_user_roundtrip() -> None:
     assert user.username == "alice"
     assert user.password_hash == "hashed-pw"
     assert user.target_lang == "fra"
-    assert user.is_absolute_beginner is False
+    assert user.proficiency == "beginner"
 
 
-def test__create_user_absolute_beginner_flag() -> None:
-    user = create_user("bob", "hashed-pw", "Bob", "eng", "fra", is_absolute_beginner=True)
+def test__create_user_stores_the_level() -> None:
+    user = create_user("bob", "hashed-pw", "Bob", "eng", "fra", proficiency="complete_beginner")
 
-    assert user.is_absolute_beginner is True
+    assert user.proficiency == "complete_beginner"
 
 
 def test__get_user_by_username_found_and_missing() -> None:
@@ -112,6 +112,7 @@ def test__update_user_settings_saves_every_field_and_can_mark_todays_reminder_do
         reminder_time="08:30",
         timezone="Asia/Tokyo",
         reading_help="off",
+        proficiency="beginner",
     )
 
     update_user_settings(user.id, changes)
@@ -141,17 +142,18 @@ def _settings(reading_help: str | None) -> UserSettings:
         reminder_time="12:00",
         timezone="UTC",
         reading_help=reading_help,
+        proficiency="beginner",
     )
 
 
 def test__a_new_user_learns_their_signup_pair() -> None:
-    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn", is_absolute_beginner=True)
+    user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn", proficiency="complete_beginner")
 
     [pair] = list_user_pairs(user.id)
-    assert (pair.native_lang, pair.target_lang, pair.is_absolute_beginner, pair.reading_help) == (
+    assert (pair.native_lang, pair.target_lang, pair.proficiency, pair.reading_help) == (
         "eng",
         "jpn",
-        True,
+        "complete_beginner",
         None,
     )
 
@@ -159,21 +161,21 @@ def test__a_new_user_learns_their_signup_pair() -> None:
 def test__add_user_pair_keeps_the_current_one_until_switching() -> None:
     user = create_user("kim", "hashed-pw", "Kim", "fra", "jpn")
 
-    add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=True)
+    add_user_pair(user.id, "eng", "jpn", proficiency="complete_beginner")
 
     assert [(p.native_lang, p.target_lang) for p in list_user_pairs(user.id)] == [("fra", "jpn"), ("eng", "jpn")]
     assert get_user_by_id(user.id).native_lang == "fra"  # type: ignore[union-attr]
     switch_pair(user.id, "eng", "jpn")
     switched = get_user_by_id(user.id)
     assert switched is not None
-    assert (switched.native_lang, switched.target_lang, switched.is_absolute_beginner) == ("eng", "jpn", True)
+    assert (switched.native_lang, switched.target_lang, switched.proficiency) == ("eng", "jpn", "complete_beginner")
 
 
 def test__add_user_pair_refuses_one_already_learned() -> None:
     user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
 
     with pytest.raises(ValueError):
-        add_user_pair(user.id, "eng", "jpn", is_absolute_beginner=False)
+        add_user_pair(user.id, "eng", "jpn", proficiency="beginner")
 
 
 def test__switch_pair_refuses_one_not_learned() -> None:
@@ -187,7 +189,7 @@ def test__switch_pair_refuses_one_not_learned() -> None:
 
 def test__reading_help_is_saved_for_the_current_pair_only() -> None:
     user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
-    add_user_pair(user.id, "fra", "jpn", is_absolute_beginner=False)
+    add_user_pair(user.id, "fra", "jpn", proficiency="beginner")
 
     update_user_settings(user.id, _settings("romaji"))
     switch_pair(user.id, "fra", "jpn")
@@ -206,6 +208,6 @@ def test__get_user_for_pair_is_none_for_a_pair_not_learned() -> None:
 
 def test__list_all_users_gives_each_learner_once_as_of_their_current_language() -> None:
     user = create_user("kim", "hashed-pw", "Kim", "eng", "jpn")
-    add_user_pair(user.id, "eng", "fra", is_absolute_beginner=False)
+    add_user_pair(user.id, "eng", "fra", proficiency="beginner")
 
     assert [(u.id, u.target_lang) for u in list_all_users()] == [(user.id, "jpn")]

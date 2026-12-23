@@ -111,10 +111,10 @@ def test__signup_rejects_unknown_language_pair(client: TestClient, valid_invite_
 
 
 def test__signup_can_mark_a_complete_beginner(client: TestClient, valid_invite_code: None) -> None:
-    client.post("/signup", data={**_signup_form(), "absolute_beginner": "true"}, follow_redirects=False)
+    client.post("/signup", data={**_signup_form(), "proficiency": "complete_beginner"}, follow_redirects=False)
 
     user = get_user_by_username("bob")
-    assert user is not None and user.is_absolute_beginner is True
+    assert user is not None and user.proficiency == "complete_beginner"
 
 
 def test__signup_error_keeps_what_was_typed_except_secrets(client: TestClient, valid_invite_code: None) -> None:
@@ -124,3 +124,13 @@ def test__signup_error_keeps_what_was_typed_except_secrets(client: TestClient, v
 
     assert 'value="Alice W."' in response.text
     assert "wrong-code" not in response.text
+
+
+def test__signup_asks_for_a_level_and_rejects_an_unknown_one(client: TestClient, valid_invite_code: None) -> None:
+    page = client.get("/signup")
+    assert 'name="proficiency"' in page.text and 'value="beginner" selected' in page.text
+
+    response = client.post("/signup", data={**_signup_form(), "proficiency": "native"})
+
+    assert response.status_code == 400 and "Please choose your level." in response.text
+    assert get_user_by_username("bob") is None

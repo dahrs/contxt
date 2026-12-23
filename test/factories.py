@@ -5,6 +5,7 @@ from app.db.milestones import create_milestone
 from app.db.models import (
     Milestone,
     Persona,
+    Proficiency,
     ReadingHelpDisplay,
     ReadingHelpOption,
     ReadingHelpTarget,
@@ -25,7 +26,7 @@ def make_user(
     target_lang: str = "fra",
     display_name: str = "Alice",
     password: str = "testpass",
-    is_absolute_beginner: bool = False,
+    proficiency: Proficiency = "beginner",
     email: str | None = None,
 ) -> User:
     return create_user(
@@ -34,7 +35,7 @@ def make_user(
         display_name,
         native_lang,
         target_lang,
-        is_absolute_beginner=is_absolute_beginner,
+        proficiency=proficiency,
         email=email,
     )
 
@@ -102,6 +103,7 @@ def set_reading_help(user_id: int, reading_help: str | None) -> None:
             reminder_time=user.reminder_time,
             timezone=user.timezone,
             reading_help=reading_help,
+            proficiency=user.proficiency,
         ),
     )
 

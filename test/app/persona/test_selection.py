@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import pytest
 
 import app.persona.selection as selection_module
-from app.db.models import Conversation, Persona, User
+from app.db.models import Conversation, Persona, Proficiency, User
 from app.persona.selection import (
     is_first_conversation,
     is_free_now,
@@ -15,7 +15,7 @@ from app.persona.selection import (
 )
 
 
-def _user(is_absolute_beginner: bool = False) -> User:
+def _user(proficiency: Proficiency = "beginner") -> User:
     return User(
         id=1,
         username="alice",
@@ -23,7 +23,7 @@ def _user(is_absolute_beginner: bool = False) -> User:
         display_name="Alice",
         native_lang="eng",
         target_lang="fra",
-        is_absolute_beginner=is_absolute_beginner,
+        proficiency=proficiency,
         email=None,
         last_proactive_sent_at=None,
         reading_help=None,
@@ -90,14 +90,14 @@ def test__is_first_conversation_false_when_one_exists(monkeypatch: pytest.Monkey
     assert is_first_conversation(_user()) is False
 
 
-def test__select_persona_routes_absolute_beginner_first_conversation_to_beginner_teacher(
+def test__select_persona_routes_complete_beginner_first_conversation_to_beginner_teacher(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     beginner_teacher = _persona(99)
     monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "get_beginner_teacher_persona", lambda target_lang: beginner_teacher)
 
-    assert select_persona(_user(is_absolute_beginner=True)) == beginner_teacher
+    assert select_persona(_user(proficiency="complete_beginner")) == beginner_teacher
 
 
 def test__select_persona_falls_back_to_roster_when_no_beginner_teacher_exists(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,7 +107,7 @@ def test__select_persona_falls_back_to_roster_when_no_beginner_teacher_exists(mo
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [roster_persona])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: None)
 
-    assert select_persona(_user(is_absolute_beginner=True)) == roster_persona
+    assert select_persona(_user(proficiency="complete_beginner")) == roster_persona
 
 
 def test__select_persona_non_beginner_ignores_beginner_teacher_entirely(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,7 +121,7 @@ def test__select_persona_non_beginner_ignores_beginner_teacher_entirely(monkeypa
 
     monkeypatch.setattr(selection_module, "get_beginner_teacher_persona", fail_if_called)
 
-    assert select_persona(_user(is_absolute_beginner=False)) == roster_persona
+    assert select_persona(_user(proficiency="beginner")) == roster_persona
 
 
 def test__select_persona_raises_when_roster_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -138,6 +138,12 @@ def test__select_persona_excludes_most_recently_used_persona(monkeypatch: pytest
     monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [recent, other])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: recent.id)
+    # Both already talked with - `recent`'s thread is even the less recently active one.
+    monkeypatch.setattr(
+        selection_module,
+        "get_thread_activity",
+        lambda user_id, native_lang: {recent.id: "2026-12-01T00:00:00Z", other.id: "2026-12-05T00:00:00Z"},
+    )
 
     assert select_persona(_user()) == other
 
@@ -149,6 +155,9 @@ def test__select_persona_falls_back_to_full_roster_if_only_candidate_is_most_rec
     monkeypatch.setattr(selection_module, "list_conversations", lambda user_id, pair=None: [])
     monkeypatch.setattr(selection_module, "list_personas", lambda target_lang: [only_persona])
     monkeypatch.setattr(selection_module, "get_most_recent_persona_id", lambda user_id: only_persona.id)
+    monkeypatch.setattr(
+        selection_module, "get_thread_activity", lambda user_id, native_lang: {only_persona.id: "2026-12-01T00:00:00Z"}
+    )
 
     assert select_persona(_user()) == only_persona
 

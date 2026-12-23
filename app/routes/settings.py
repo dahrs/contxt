@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
+from app.curriculum.levels import PROFICIENCY_LEVELS, parse_proficiency
 from app.db.models import READING_HELP_OFF, ReadingHelpOption, User, UserSettings, timezone_names
 from app.db.users import list_user_pairs, update_user_settings
 from app.logging import get_logger
@@ -38,6 +39,7 @@ def _form_values(user: User, options: list[ReadingHelpOption] | None) -> dict[st
         "reminder_time": user.reminder_time,
         "timezone": user.timezone,
         "reading_help": shown.key if shown is not None else READING_HELP_OFF,
+        "proficiency": user.proficiency,
     }
 
 
@@ -62,6 +64,7 @@ def _page(
             "languages": pair_name(user.native_lang, user.target_lang),
             "learning": [pair_name(pair.native_lang, pair.target_lang) for pair in list_user_pairs(user.id)],
             "reading_options": options,
+            "levels": PROFICIENCY_LEVELS,
             "timezones": timezone_names(),
         },
         status_code=status_code,
@@ -86,6 +89,7 @@ def settings_submit(
     reminder_time: str = Form(""),
     timezone: str = Form(""),
     reading_help: str = Form(""),
+    proficiency: str = Form(""),
     user: User = Depends(require_user),
 ) -> Response:
     options = ensure_help_options(user.native_lang, user.target_lang)
@@ -95,6 +99,9 @@ def settings_submit(
         chosen = user.reading_help  # the options weren't on the page: keep what's stored
     elif reading_help != READING_HELP_OFF and reading_help not in {option.key for option in options}:
         errors.append("Please pick one of the reading help options.")
+    level = parse_proficiency(proficiency) if proficiency else user.proficiency
+    if level is None:
+        errors.append("Please pick your level.")
     form: dict[str, object] = {
         "display_name": display_name,
         "email": email,
@@ -102,6 +109,7 @@ def settings_submit(
         "reminder_time": reminder_time,
         "timezone": timezone,
         "reading_help": chosen,
+        "proficiency": level or user.proficiency,
     }
     try:
         changes = UserSettings.model_validate(form)

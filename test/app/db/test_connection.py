@@ -97,6 +97,18 @@ def test__migration_merges_a_learners_conversations_with_one_persona_into_one_th
     assert [m.text for m in get_messages(3)] == ["hi", "hello", "how are you?", "hey", "still waiting for a reply"]
 
 
+def test__migration_turns_the_complete_beginner_flag_into_a_level() -> None:
+    _seed_v0_database()
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        conn.execute("UPDATE users SET is_absolute_beginner = 1 WHERE id = 1")
+        conn.commit()
+
+    init_db()
+
+    assert get_user_by_id(1).proficiency == "complete_beginner"  # type: ignore[union-attr]
+    assert all(c.proficiency is None for c in list_conversations(1))
+
+
 def test__migration_from_v0_keeps_the_learners_pair_as_their_first_and_current_one() -> None:
     _seed_v0_database()
 
@@ -104,10 +116,10 @@ def test__migration_from_v0_keeps_the_learners_pair_as_their_first_and_current_o
 
     user = get_user_by_id(1)
     assert user is not None
-    assert (user.native_lang, user.target_lang, user.is_absolute_beginner, user.reading_help) == (
+    assert (user.native_lang, user.target_lang, user.proficiency, user.reading_help) == (
         "fra",
         "jpn",
-        False,
+        "beginner",
         None,
     )
     assert [(pair.native_lang, pair.target_lang) for pair in list_user_pairs(1)] == [("fra", "jpn")]

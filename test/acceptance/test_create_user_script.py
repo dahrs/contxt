@@ -13,14 +13,16 @@ from test.factories import make_user
 def test__create_user_creates_an_account_with_default_interests(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "fra", "--absolute-beginner"])
+    monkeypatch.setattr(
+        sys, "argv", ["create_user.py", "alice", "pw", "Alice", "eng", "fra", "--level", "complete_beginner"]
+    )
 
     assert main() == 0
 
     user = get_user_by_username("alice")
     assert user is not None
     assert verify_password("pw", user.password_hash)
-    assert user.is_absolute_beginner is True
+    assert user.proficiency == "complete_beginner"
     assert get_interests(user.id)
     assert "Created user 'alice'" in capsys.readouterr().out
 

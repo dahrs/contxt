@@ -185,7 +185,7 @@ def _focus_fragment(context: PromptContext) -> str:
             f"private background for you; never say them or explain the expressions:\n{_item_lines(items)}"
         )
     elif context.learner.curriculum_complete:
-        lines.append("They've covered everything this app teaches - just talk naturally and richly at their level.")
+        lines.append("There's nothing new to teach them at this level - just talk naturally and richly at their level.")
     chronic = context.learner.chronic_issue_items
     if chronic:
         lines.append(

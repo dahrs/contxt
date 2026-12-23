@@ -6,8 +6,9 @@ from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
 from app.conversation.prompt import format_elapsed
-from app.conversation.replies import elapsed_since, open_conversation, schedule_reply
+from app.conversation.replies import change_conversation_level, elapsed_since, open_conversation, schedule_reply
 from app.conversation.session_plan import prepare_curriculum
+from app.curriculum.levels import PROFICIENCY_LEVELS, parse_proficiency
 from app.db.conversations import (
     add_message,
     delete_conversation,
@@ -190,6 +191,8 @@ def chat_view(request: Request, conversation_id: int, user: User = Depends(requi
             "avatar": avatar_for(_persona_name(persona)),
             "persona_status": _persona_status(persona),
             "max_length": MAX_MESSAGE_LENGTH,
+            "levels": PROFICIENCY_LEVELS,
+            "own_level": PROFICIENCY_LEVELS[_learner(user, conversation, persona).proficiency],
         },
     )
 
@@ -227,6 +230,20 @@ def chat_retry(request: Request, conversation_id: int, user: User = Depends(requ
     if conversation.reply_status == "failed":
         schedule_reply(conversation_id)
     return Response(status_code=204) if _is_fetch(request) else _redirect(f"/chat/{conversation_id}")
+
+
+@router.post("/chat/{conversation_id}/level")
+def chat_level(conversation_id: int, proficiency: str = Form(""), user: User = Depends(require_user)) -> Response:
+    """Sets a level for this conversation alone; an empty value puts it back on the learner's own."""
+    conversation = _owned_conversation(conversation_id, user)
+    if conversation is None:
+        return _redirect("/chat")
+    level = parse_proficiency(proficiency)
+    if proficiency and level is None:
+        return _redirect(f"/chat/{conversation_id}")
+    if level != conversation.proficiency:
+        change_conversation_level(conversation, level)
+    return _redirect(f"/chat/{conversation_id}")
 
 
 @router.get("/chat/{conversation_id}/delete")

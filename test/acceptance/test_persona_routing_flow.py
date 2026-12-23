@@ -9,12 +9,12 @@ from test.conftest import FakeLLMClient
 from test.factories import make_persona
 
 
-def test__absolute_beginners_first_conversation_gets_the_beginner_teacher_persona(
+def test__complete_beginners_first_conversation_gets_the_beginner_teacher_persona(
     client: TestClient, use_fake_llm: FakeLLMClient
 ) -> None:
     beginner_teacher = make_persona(is_beginner_teacher=True)
     make_persona(name="Regular Persona")
-    create_user("bob", hash_password("testpass"), "Bob", "eng", "fra", is_absolute_beginner=True)
+    create_user("bob", hash_password("testpass"), "Bob", "eng", "fra", proficiency="complete_beginner")
     set_interests(1, {"software engineering": 1.0})
     client.post("/login", data={"username": "bob", "password": "testpass"})
 
@@ -29,7 +29,7 @@ def test__normal_users_first_conversation_never_gets_the_beginner_teacher_person
 ) -> None:
     make_persona(is_beginner_teacher=True)
     regular = make_persona(name="Regular Persona")
-    create_user("alice", hash_password("testpass"), "Alice", "eng", "fra", is_absolute_beginner=False)
+    create_user("alice", hash_password("testpass"), "Alice", "eng", "fra", proficiency="beginner")
     set_interests(1, {"software engineering": 1.0})
     client.post("/login", data={"username": "alice", "password": "testpass"})
 

@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from app.auth.security import hash_password
+from app.curriculum.levels import DEFAULT_PROFICIENCY, PROFICIENCY_LEVELS
 from app.db.connection import init_db
 from app.db.users import create_user, get_user_by_username
 from app.languages import language_name
@@ -20,9 +21,10 @@ def main() -> int:
     parser.add_argument("native_lang", help="ISO 639-3 code, e.g. eng")
     parser.add_argument("target_lang", help="ISO 639-3 code, e.g. fra")
     parser.add_argument(
-        "--absolute-beginner",
-        action="store_true",
-        help="route their first conversation to the beginner-teacher persona",
+        "--level",
+        choices=list(PROFICIENCY_LEVELS),
+        default=DEFAULT_PROFICIENCY,
+        help="their level in the language (complete_beginner: first conversation with the beginner-teacher)",
     )
     parser.add_argument("--email", default=None, help="optional, only used for proactive-message notifications")
     args = parser.parse_args()
@@ -41,7 +43,7 @@ def main() -> int:
             args.display_name,
             args.native_lang,
             args.target_lang,
-            is_absolute_beginner=args.absolute_beginner,
+            proficiency=args.level,
             email=args.email,
         )
     except Exception:

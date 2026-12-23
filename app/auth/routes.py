@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.security import hash_password, verify_invite_code, verify_password
+from app.curriculum.levels import DEFAULT_PROFICIENCY, PROFICIENCY_LEVELS, parse_proficiency
 from app.db.users import create_user, get_user_by_username
 from app.languages import SUPPORTED_PAIRS, language_name
 from app.logging import get_logger
@@ -45,7 +46,9 @@ def logout(request: Request) -> RedirectResponse:
 @router.get("/signup")
 def signup_page(request: Request) -> Response:
     return templates.TemplateResponse(
-        request, "signup.html", {"error": None, "language_pairs": _LANGUAGE_PAIRS, "form": {}}
+        request,
+        "signup.html",
+        {"error": None, "language_pairs": _LANGUAGE_PAIRS, "levels": PROFICIENCY_LEVELS, "form": {}},
     )
 
 
@@ -58,7 +61,7 @@ def signup_submit(
     language_pair: str = Form(...),
     invite_code: str = Form(...),
     email: str = Form(""),
-    absolute_beginner: bool = Form(False),
+    proficiency: str = Form(DEFAULT_PROFICIENCY),
 ) -> Response:
     username = username.strip()
     display_name = display_name.strip()
@@ -68,14 +71,14 @@ def signup_submit(
         "display_name": display_name,
         "language_pair": language_pair,
         "email": email,
-        "absolute_beginner": absolute_beginner,
+        "proficiency": proficiency,
     }
 
     def _error(message: str, status_code: int) -> Response:
         return templates.TemplateResponse(
             request,
             "signup.html",
-            {"error": message, "language_pairs": _LANGUAGE_PAIRS, "form": form},
+            {"error": message, "language_pairs": _LANGUAGE_PAIRS, "levels": PROFICIENCY_LEVELS, "form": form},
             status_code=status_code,
         )
 
@@ -85,6 +88,9 @@ def signup_submit(
     pair = _LANGUAGE_PAIRS.get(language_pair)
     if pair is None:
         return _error("Please choose a valid language pair.", 400)
+    level = parse_proficiency(proficiency)
+    if level is None:
+        return _error("Please choose your level.", 400)
     if not username or not display_name or not password:
         return _error("Username, password and display name are all required.", 400)
     if get_user_by_username(username) is not None:
@@ -97,7 +103,7 @@ def signup_submit(
         display_name,
         native_lang,
         target_lang,
-        is_absolute_beginner=absolute_beginner,
+        proficiency=level,
         email=email or None,
     )
     request.session["user_id"] = user.id
