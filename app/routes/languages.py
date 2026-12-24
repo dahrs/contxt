@@ -6,7 +6,6 @@ target share them."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.templating import Jinja2Templates
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
@@ -15,10 +14,10 @@ from app.db.models import User, UserPair
 from app.db.users import add_user_pair, list_user_pairs, switch_pair
 from app.languages import LANGUAGE_NAMES, language_name
 from app.logging import get_logger
+from app.routes.templating import templates
 
 log = get_logger(__name__)
 router = APIRouter()
-templates = Jinja2Templates(directory="frontend/templates")
 
 
 def _redirect(url: str) -> RedirectResponse:

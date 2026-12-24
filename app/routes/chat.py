@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.templating import Jinja2Templates
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
@@ -32,10 +31,10 @@ from app.persona.selection import is_free_now, select_persona
 from app.readings.fill import request_readings
 from app.routes.display import Avatar, avatar_for, thread_entries
 from app.routes.languages import pair_tabs
+from app.routes.templating import templates
 
 log = get_logger(__name__)
 router = APIRouter()
-templates = Jinja2Templates(directory="frontend/templates")
 
 MAX_MESSAGE_LENGTH = 2000
 _PREVIEW_LENGTH = 90

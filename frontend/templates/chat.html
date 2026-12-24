@@ -7,7 +7,7 @@
     <a href="/chat" class="icon-button" aria-label="Back to conversations" title="Back to conversations">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
     </a>
-    <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{% if avatar.image_url %}<img src="{{ avatar.image_url }}" alt="">{% else %}{{ avatar.initials }}{% endif %}{% if persona_status == "around now" %}<span class="presence"></span>{% endif %}</span>
+    <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{% if avatar.image_url %}<img src="{{ avatar.image_url }}" alt="" width="40" height="40">{% else %}{{ avatar.initials }}{% endif %}{% if persona_status == "around now" %}<span class="presence"></span>{% endif %}</span>
     <div class="chat-title">
       <h1>{{ persona_name }}</h1>
       <p class="chat-subtitle">
@@ -47,5 +47,5 @@
     </button>
   </form>
 </div>
-<script src="/static/chat.js" defer></script>
+<script src="{{ static_url('chat.js') }}" defer></script>
 {% endblock %}

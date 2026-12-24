@@ -4,7 +4,6 @@ import smtplib
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from starlette.responses import RedirectResponse, Response
 
@@ -17,10 +16,10 @@ from app.notifications.email import EmailNotConfiguredError
 from app.notifications.reminders import local_now, reminder_passed_today, send_reminder
 from app.readings.options import chosen_help, ensure_help_options
 from app.routes.languages import pair_name
+from app.routes.templating import templates
 
 log = get_logger(__name__)
 router = APIRouter()
-templates = Jinja2Templates(directory="frontend/templates")
 
 _TEST_EMAIL_NOTICES: dict[str, tuple[str, bool]] = {
     "sent": ("Test email sent - check your inbox (and the spam folder, the first time).", False),

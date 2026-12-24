@@ -29,7 +29,7 @@
     {% for row in rows %}
     <li>
       <a href="/chat/{{ row.id }}" class="conversation{% if row.waiting %} waiting{% endif %}">
-        <span class="avatar" style="--hue: {{ row.avatar.hue }}" aria-hidden="true">{% if row.avatar.image_url %}<img src="{{ row.avatar.image_url }}" alt="" loading="lazy">{% else %}{{ row.avatar.initials }}{% endif %}{% if row.available %}<span class="presence"></span>{% endif %}</span>
+        <span class="avatar" style="--hue: {{ row.avatar.hue }}" aria-hidden="true">{% if row.avatar.image_url %}<img src="{{ row.avatar.image_url }}" alt="" width="44" height="44" loading="lazy">{% else %}{{ row.avatar.initials }}{% endif %}{% if row.available %}<span class="presence"></span>{% endif %}</span>
         <span class="conversation-body">
           <span class="conversation-top">
             <span class="conversation-name">{{ row.persona_name }}{% if row.is_teacher %} <span class="badge">teacher</span>{% endif %}</span>

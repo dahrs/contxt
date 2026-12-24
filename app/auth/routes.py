@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Form, Request
-from fastapi.templating import Jinja2Templates
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.security import hash_password, verify_invite_code, verify_password
@@ -9,10 +8,10 @@ from app.curriculum.levels import DEFAULT_PROFICIENCY, PROFICIENCY_LEVELS, parse
 from app.db.users import create_user, get_user_by_username
 from app.languages import SUPPORTED_PAIRS, language_name
 from app.logging import get_logger
+from app.routes.templating import templates
 
 log = get_logger(__name__)
 router = APIRouter()
-templates = Jinja2Templates(directory="frontend/templates")
 
 _LANGUAGE_PAIRS: dict[str, tuple[str, str, str]] = {
     f"{native}:{target}": (native, target, f"I speak {language_name(native)}, learning {language_name(target)}")

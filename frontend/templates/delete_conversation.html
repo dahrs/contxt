@@ -2,7 +2,7 @@
 {% block title %}contxt - delete conversation{% endblock %}
 {% block content %}
 <div class="auth-card confirm-card">
-  <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{% if avatar.image_url %}<img src="{{ avatar.image_url }}" alt="">{% else %}{{ avatar.initials }}{% endif %}</span>
+  <span class="avatar" style="--hue: {{ avatar.hue }}" aria-hidden="true">{% if avatar.image_url %}<img src="{{ avatar.image_url }}" alt="" width="44" height="44">{% else %}{{ avatar.initials }}{% endif %}</span>
   <h1 class="app-bar-title">Delete your conversation with {{ persona_name }}?</h1>
   <p class="hint">
     Its messages are removed for good. What you've learned stays in your progress.
