@@ -14,6 +14,7 @@ from app.conversation.prompt import (
     build_resume_kickoff_message,
     build_system_prompt,
     build_turn_reminder,
+    photo_offer,
 )
 from app.conversation.review import review_reply
 from app.conversation.session_plan import assess_learner, plan_session, select_target_items
@@ -49,6 +50,7 @@ from app.db.models import Conversation, Correction, Message, Milestone, Persona,
 from app.db.personas import get_persona
 from app.db.skills import get_skill_items
 from app.db.users import get_interests, get_user_for_pair
+from app.images.photos import attach_photo, photo_welcome, request_photos, split_photo
 from app.llm import get_llm_client
 from app.llm.client import LLMClient, LLMError
 from app.logging import get_logger
@@ -156,8 +158,9 @@ def run_reply_job(conversation_id: int) -> None:
                 if unanswered:
                     _deliver_reply(conversation, unanswered)
             if release_reply_if_caught_up(conversation_id):
-                # Reading help follows in the background: the message itself shouldn't wait for it.
+                # Reading help and photos follow in the background: the message itself shouldn't wait for them.
                 request_readings(conversation, _participants(conversation)[0])
+                request_photos(conversation)
                 return
         raise RuntimeError(f"reply job still not caught up after {_MAX_ROUNDS} rounds")
     except Exception as exc:
@@ -248,10 +251,27 @@ def _deliver_opening(conversation: Conversation) -> None:
         kickoff = build_proactive_kickoff_message()
     else:
         kickoff = OPENING_KICKOFF
+    offer = photo_welcome(conversation)
+    if offer:
+        kickoff = f"{kickoff}\n({photo_offer()})"
     draft, session_id = _generate(llm, build_system_prompt(context), None, kickoff)
-    text = review_reply(llm, persona, user, context.learner.level, draft)
-    if record_opening_message(conversation.id, session_id, text) is None:
+    text, photo = _take_photo(conversation, draft, offered=offer)
+    text = review_reply(llm, persona, user, context.learner.level, text) if text else text
+    message = record_opening_message(conversation.id, session_id, text)
+    if message is None:
         log.info("conversation %d already had an opening message; dropped a duplicate", conversation.id)
+    elif photo is not None:
+        attach_photo(message.id, photo)
+
+
+def _take_photo(conversation: Conversation, draft: str, *, offered: bool) -> tuple[str, str | None]:
+    """The message without its photo marker, and the photo to send with it: only if one was offered -
+    or if the message is nothing but a photo, which would otherwise be lost."""
+    text, photo = split_photo(draft)
+    if photo is not None and not offered and text:
+        log.info("conversation %d: dropped a photo that wasn't offered: %s", conversation.id, photo)
+        return text, None
+    return text, photo
 
 
 def _top_up_targets(
@@ -320,6 +340,9 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
     judged |= {outcome.item_id for outcome in assessment.outcomes}
 
     targets = _top_up_targets(conversation, user, targets, shown | judged)
+    offer = photo_welcome(conversation, requested=assessment.asks_for_photo)
+    if assessment.asks_for_photo:
+        log.info("conversation %d: the learner asked for a photo%s", conversation.id, "" if offer else " (cap reached)")
     reminder = build_turn_reminder(
         persona,
         user,
@@ -330,11 +353,17 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         to_practice=[item for item in targets if item.id in shown and item.id not in judged],
         time_since_last_message=gap,
         correction=correction,
+        offer_photo=offer,
+        photo_requested=assessment.asks_for_photo,
     )
     draft, _ = _generate(llm, "", conversation.claude_session_id, f"{reminder}\n\n{text}")
-    reply = review_reply(llm, persona, user, level, draft)
-    if record_reply(conversation.id, reply, answered_through_message_id=unanswered[-1].id) is None:
+    reply, photo = _take_photo(conversation, draft, offered=offer)
+    reply = review_reply(llm, persona, user, level, reply) if reply else reply
+    message = record_reply(conversation.id, reply, answered_through_message_id=unanswered[-1].id)
+    if message is None:
         log.info("conversation %d: messages through %d were already answered", conversation.id, unanswered[-1].id)
+    elif photo is not None:
+        attach_photo(message.id, photo)
 
 
 def _assess(

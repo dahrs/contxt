@@ -27,6 +27,23 @@ def _no_reminder_loop() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_images(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Images off and no API key, whatever .env says; a test that reaches Gemini anyway fails loudly
+    (test.images_support.enable_images switches images on with a fake)."""
+    monkeypatch.setattr(settings, "images_enabled", False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    def _forbidden(*args: object, **kwargs: object) -> bytes:
+        raise AssertionError("unexpected real image generation - use test.images_support.enable_images")
+
+    import app.images.avatars as avatars_module
+    import app.images.photos as photos_module
+
+    monkeypatch.setattr(avatars_module, "generate_image", _forbidden)
+    monkeypatch.setattr(photos_module, "generate_image", _forbidden)
+
+
+@pytest.fixture(autouse=True)
 def tmp_sqlite_db(tmp_path: Path) -> None:
     """Every test gets its own fresh sqlite file - real DB I/O, not mocks."""
     settings.data_dir = tmp_path

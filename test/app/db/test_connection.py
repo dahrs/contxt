@@ -124,3 +124,15 @@ def test__migration_from_v0_keeps_the_learners_pair_as_their_first_and_current_o
     )
     assert [(pair.native_lang, pair.target_lang) for pair in list_user_pairs(1)] == [("fra", "jpn")]
     assert {c.native_lang for c in list_conversations(1)} == {"fra"}
+
+
+def test__migration_gives_personas_room_for_an_avatar_and_messages_for_a_photo() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        persona_columns = {row[1] for row in conn.execute("PRAGMA table_info(personas)")}
+        photo_columns = {row[1] for row in conn.execute("PRAGMA table_info(message_photos)")}
+    assert {"avatar_file", "avatar_kind"} <= persona_columns
+    assert {"message_id", "description", "status", "file"} <= photo_columns

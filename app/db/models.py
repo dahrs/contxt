@@ -9,6 +9,8 @@ from pydantic import BaseModel, field_validator
 
 SkillItemType = Literal["vocab", "grammar", "syntax", "phonetic", "register"]
 MessageRole = Literal["user", "assistant"]
+AvatarKind = Literal["selfie", "hobby", "random"]
+PhotoStatus = Literal["pending", "ready", "failed"]
 ItemOutcome = Literal["correct", "hesitant", "incorrect", "avoided"]
 # The corrector's verdict on a learner message: nothing worth a note, a mistake fixed, a more natural
 # way to say it, or a correct reuse of something an earlier note showed them.
@@ -190,6 +192,15 @@ class Correction(BaseModel):
     explanation: str = ""
 
 
+class MessagePhoto(BaseModel):
+    """A photo a persona sent with a message: made in the background from the persona's description."""
+
+    message_id: int
+    description: str
+    status: PhotoStatus
+    file: str | None  # relative to settings.images_dir, once ready
+
+
 class Message(BaseModel):
     id: int
     conversation_id: int
@@ -198,6 +209,7 @@ class Message(BaseModel):
     readings: list[ReadingSpan] | None
     created_at: str
     correction: Correction | None = None  # learner messages only, once checked
+    photo: MessagePhoto | None = None  # persona messages only
 
 
 class Persona(BaseModel):
@@ -221,6 +233,8 @@ class Persona(BaseModel):
     free_hours: list[int]
     is_beginner_teacher: bool
     interests: list[str]
+    avatar_file: str | None = None  # relative to settings.images_dir, once made
+    avatar_kind: AvatarKind | None = None
 
 
 class PersonaMemory(BaseModel):

@@ -83,6 +83,19 @@ every model call (no API key).
   immediately. One job per conversation (claimed atomically in SQLite) writes the reply, retries a flaky
   model call, and picks up any messages sent meanwhile. The page shows "… is typing" and polls
   `/chat/{id}/thread` until the reply lands; a reply that still fails offers "Try again".
+- **Pictures** (`app/images/`, Google Gemini `gemini-nano-banana-3`, off unless `IMAGES_ENABLED`): every
+  persona gets one avatar (a selfie, a hobby photo or something random - Claude describes it from their
+  character sheet), shared by all learners. In conversation, when a photo is welcome, the turn reminder
+  lets the persona end its message with `[photo: …]`; the marker is taken out and the photo made in the
+  background (the thread shows a placeholder, then a photo bubble). A selfie avatar is sent along as a
+  reference so the persona looks the same. Everything shares one style (`images/prompts.py`: cute,
+  colorful pixel art, no text) and is reduced to 128x128 pixel art (`images/pixel.py`, a few KB each).
+  Limits: `PHOTOS_PER_USER_PER_DAY`, and `PHOTO_MIN_MESSAGES_BETWEEN` persona messages in a conversation
+  since its last photo. Only the persona's description of the picture is sent to Google, never learner
+  messages. Files live in `data/images/` (on the Pi, a symlink to the external drive):
+  `personas/<target>/<id>-<name>/avatar.png` and
+  `chats/<native>-<target>/user-<id>/<persona-id>-<name>/msg-<message-id>.png`; deleting a conversation
+  deletes its photos. Served only to logged-in users, a conversation's photos only to its learner.
 - **Proactive messages** (`scripts/send_daily_messages.py`, run hourly): a persona you talk to a lot may
   text you first, in your thread with them, when they're free. Never a persona whose last message you
   haven't answered, and no new outreach until you've written something since the previous one.
@@ -111,6 +124,8 @@ uv run python scripts/generate_milestones.py
 Personas and skill items are generated on demand. These scripts only pre-fill them:
 `scripts/generate_personas.py <target_lang>`, `scripts/generate_skill_items.py <native> <target>` and
 `scripts/generate_reading_help.py <native> <target>` (which also regenerates a pair's reading-help options).
+`scripts/generate_avatars.py <target_lang>` makes missing persona avatars (`--persona-id`, `--kind`,
+`--redo`, `--limit`; each is a paid Gemini call).
 Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 
 ### Settings (`.env`, prefix `CONTXT_`)
@@ -126,6 +141,8 @@ Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 | `PUBLIC_URL` | The address learners use, for links in emails |
 | `DEFAULT_TIMEZONE` | Learners' timezone until they pick one in Settings (default: the server's) |
 | `LINGDIFF_API_URL` | Optional: real typological comparison data to ground curriculum generation |
+| `IMAGES_ENABLED`, `GEMINI_API_KEY` | Persona avatars and photos (both needed); `GEMINI_IMAGE_MODEL` (default `gemini-nano-banana-3`) |
+| `PHOTOS_PER_USER_PER_DAY`, `PHOTO_MIN_MESSAGES_BETWEEN` | Photo limits (default 20 a day; 6 persona messages between photos) |
 
 Every model call runs `claude -p` with **all tools disabled** (`--tools ""`), so a chat message can never
 make a persona read files on the server, and each call stays small and fast.

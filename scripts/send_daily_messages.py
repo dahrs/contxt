@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from app.background import wait_for_background
 from app.config import settings
 from app.conversation.replies import elapsed_since, open_conversation, run_reply_job
 from app.db.connection import init_db
@@ -18,6 +19,9 @@ from app.logging import configure_logging, get_logger
 from app.persona.selection import select_proactive_persona
 
 log = get_logger(__name__)
+
+# Reading help and photos for the messages just sent are made in the background; give them time to finish.
+_BACKGROUND_WAIT_SECONDS = 300
 
 
 def _due_for_outreach(user: User) -> bool:
@@ -67,6 +71,7 @@ def main() -> int:
         except Exception:
             # One user's failure must not abort the batch.
             log.exception("failed to process proactive outreach for user %s", user.id)
+    wait_for_background(_BACKGROUND_WAIT_SECONDS)
     print(f"Sent {sent} proactive message(s).")
     return 0
 

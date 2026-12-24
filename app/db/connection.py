@@ -227,6 +227,23 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 9;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- Persona avatars, and photos personas send with their messages.
+    ALTER TABLE personas ADD COLUMN avatar_file TEXT;
+    ALTER TABLE personas ADD COLUMN avatar_kind TEXT CHECK (avatar_kind IN ('selfie', 'hobby', 'random'));
+    CREATE TABLE IF NOT EXISTS message_photos (
+        message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+        description TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+        file TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_message_photos_created ON message_photos (created_at);
+    PRAGMA user_version = 10;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

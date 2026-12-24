@@ -5,7 +5,7 @@ import sqlite3
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.db.connection import get_connection
-from app.db.models import Persona
+from app.db.models import AvatarKind, Persona
 
 
 def _row_to_persona(row: sqlite3.Row, interests: list[str]) -> Persona:
@@ -30,6 +30,8 @@ def _row_to_persona(row: sqlite3.Row, interests: list[str]) -> Persona:
         free_hours=json.loads(row["free_hours_json"]),
         is_beginner_teacher=bool(row["is_beginner_teacher"]),
         interests=interests,
+        avatar_file=row["avatar_file"],
+        avatar_kind=row["avatar_kind"],
     )
 
 
@@ -168,3 +170,10 @@ def update_persona_character(persona_id: int, daily_routine: str | None = None, 
             conn.execute("UPDATE personas SET daily_routine = ? WHERE id = ?", (daily_routine, persona_id))
         if background is not None:
             conn.execute("UPDATE personas SET background = ? WHERE id = ?", (background, persona_id))
+
+
+def set_persona_avatar(persona_id: int, avatar_file: str, avatar_kind: AvatarKind) -> None:
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE personas SET avatar_file = ?, avatar_kind = ? WHERE id = ?", (avatar_file, avatar_kind, persona_id)
+        )

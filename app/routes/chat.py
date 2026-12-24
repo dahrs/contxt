@@ -22,12 +22,15 @@ from app.db.models import Conversation, Persona, User
 from app.db.persona_memory import forget_learner
 from app.db.personas import get_beginner_teacher_persona, get_persona
 from app.db.users import get_user_for_pair, switch_pair
+from app.images.avatars import request_avatar
+from app.images.photos import request_photos
+from app.images.storage import delete_chat_photos
 from app.languages import language_name
 from app.logging import get_logger
 from app.persona.availability import ensure_beginner_teacher, ensure_regular_roster
 from app.persona.selection import is_free_now, select_persona
 from app.readings.fill import request_readings
-from app.routes.display import avatar_for, thread_entries
+from app.routes.display import Avatar, avatar_for, thread_entries
 from app.routes.languages import pair_tabs
 
 log = get_logger(__name__)
@@ -53,6 +56,16 @@ def _owned_conversation(conversation_id: int, user: User) -> Conversation | None
 
 def _persona_name(persona: Persona | None) -> str:
     return persona.name if persona is not None else "Unknown"
+
+
+def _avatar(persona: Persona | None) -> Avatar:
+    """The persona's picture if it has one - otherwise their initials, while the picture is made."""
+    if persona is None:
+        return avatar_for(_persona_name(persona))
+    if persona.avatar_file is None:
+        request_avatar(persona)
+        return avatar_for(persona.name)
+    return avatar_for(persona.name, f"/images/persona/{persona.id}")
 
 
 @router.get("/chat")
@@ -84,14 +97,14 @@ def chat_index(request: Request, user: User = Depends(require_user)) -> Response
         elif last is None:
             preview = ""
         else:
-            preview = ("You: " if last.role == "user" else "") + last.text
+            preview = ("You: " if last.role == "user" else "") + (last.text or "📷 Photo")
         since = elapsed_since(last.created_at if last is not None else conversation.started_at)
         is_teacher = persona is not None and persona.is_beginner_teacher
         rows.append(
             {
                 "id": conversation.id,
                 "persona_name": _persona_name(persona),
-                "avatar": avatar_for(_persona_name(persona)),
+                "avatar": _avatar(persona),
                 "is_teacher": is_teacher,
                 "available": persona is not None and not is_teacher and is_free_now(persona),
                 # The persona wrote last: the learner's turn.
@@ -171,6 +184,7 @@ def _thread_context(conversation: Conversation, user: User, persona: Persona | N
         "entries": thread_entries(messages, user.timezone),
         "persona_name": _persona_name(persona),
         "readings_pending": readings_pending,
+        "photos_pending": request_photos(conversation),
     }
 
 
@@ -188,7 +202,7 @@ def chat_view(request: Request, conversation_id: int, user: User = Depends(requi
         "chat.html",
         {
             **_thread_context(conversation, user, persona),
-            "avatar": avatar_for(_persona_name(persona)),
+            "avatar": _avatar(persona),
             "persona_status": _persona_status(persona),
             "max_length": MAX_MESSAGE_LENGTH,
             "levels": PROFICIENCY_LEVELS,
@@ -258,7 +272,7 @@ def chat_delete_confirm(request: Request, conversation_id: int, user: User = Dep
         {
             "conversation": conversation,
             "persona_name": _persona_name(persona),
-            "avatar": avatar_for(_persona_name(persona)),
+            "avatar": _avatar(persona),
             "is_teacher": persona is not None and persona.is_beginner_teacher,
         },
     )
@@ -272,6 +286,9 @@ def chat_delete(conversation_id: int, forget: bool = Form(False), user: User = D
     if conversation is None:
         return _redirect("/chat")
     delete_conversation(conversation.id)
+    persona = get_persona(conversation.persona_id)
+    if persona is not None:
+        delete_chat_photos(user.id, conversation.native_lang, persona)
     if forget:
         forget_learner(user.id, conversation.persona_id)
     log.info(

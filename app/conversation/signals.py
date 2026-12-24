@@ -32,11 +32,12 @@ class ItemOutcomeEntry(BaseModel):
 class TurnAssessment(BaseModel):
     """What one exchange showed: which target items the persona's message used (shown_item_ids), how
     the learner's reply used the items they were expected to (outcomes), and the conversation's new
-    subject if it changed (new_topic)."""
+    subject if it changed (new_topic), and whether the learner asked the persona for a photo."""
 
     shown_item_ids: list[int] = []
     outcomes: list[ItemOutcomeEntry] = []
     new_topic: str | None = None
+    asks_for_photo: bool = False
 
 
 class SpeakerCheck(BaseModel):
@@ -51,6 +52,7 @@ class TurnJudgement(BaseModel):
     speaker_checks: list[SpeakerCheck] = []
     outcomes: list[ItemOutcomeEntry] = []
     topic: str = ""
+    asks_for_photo: bool = False
 
 
 _MAX_TOPIC_LENGTH = 40
@@ -99,7 +101,9 @@ def _assessment_prompt(user: User, level: str) -> str:
         "topic: what the conversation is about now, as a short lowercase English label of one to three words "
         "(e.g. 'music', 'japanese history'). Return the current subject you're given, unchanged, unless this "
         "exchange clearly moved to a different subject - the learner asking to talk about something else, or both "
-        "of them now talking about something else. A detail within the same subject doesn't count."
+        "of them now talking about something else. A detail within the same subject doesn't count.\n"
+        "asks_for_photo: true only if the learner's message asks the speaker to send or show them a photo, picture "
+        "or selfie (of anything, in any language); false otherwise."
     )
 
 
@@ -151,6 +155,7 @@ def assess_turn(
         shown_item_ids=sorted(shown),
         outcomes=list(outcomes.values()),
         new_topic=new_topic if new_topic and new_topic != topic.lower() else None,
+        asks_for_photo=judgement.asks_for_photo,
     )
 
 

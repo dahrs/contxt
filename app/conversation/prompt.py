@@ -211,6 +211,25 @@ def build_system_prompt(context: PromptContext) -> str:
     return "\n\n".join(fragment for fragment in fragments if fragment)
 
 
+def photo_offer(*, requested: bool = False) -> str:
+    """Told to the persona when it may send a photo with its next message (see app/images/photos.py);
+    `requested`: the learner just asked for one."""
+    if requested:
+        return (
+            "They've asked you for a photo: send one, the way a real person would, by ending your message with "
+            "[photo: a short description in English of what the photo shows] - unless it's something you "
+            "wouldn't share, then say so lightly. Never show the person you're texting, and nothing with writing "
+            "on it."
+        )
+    return (
+        "You can send a photo with this message, like on a real phone - only if you'd really snap one right now "
+        "and it fits what you're saying: something you're doing, eating or looking at, your place, a selfie, or "
+        "something that shows what one of the expressions you're using means. To send one, end your message with "
+        "[photo: a short description in English of what the photo shows]. Most messages have no photo. Never show "
+        "the person you're texting, and nothing with writing on it."
+    )
+
+
 def build_proactive_kickoff_message() -> str:
     return (
         "(You're reaching out first, out of the blue, since you haven't talked in a while. Break the ice yourself: "
@@ -248,12 +267,15 @@ def build_turn_reminder(
     to_practice: list[SkillItem],
     time_since_last_message: timedelta | None,
     correction: Correction | None = None,
+    offer_photo: bool = False,
+    photo_requested: bool = False,
 ) -> str:
     """Prepended to each user turn sent to the model (never stored or shown). The session's system
     prompt is frozen at its first turn, so this carries what must hold now: the moment, the language
     rule, the current subject (which the learner may have just changed), and the conversation's target
     items - `to_show` (not used by the persona yet; may have been added after the system prompt, so
-    their notes come along) and `to_practice` (shown, but the learner hasn't used them yet)."""
+    their notes come along) and `to_practice` (shown, but the learner hasn't used them yet). With
+    `offer_photo`, the persona may send a photo with its reply (`photo_requested`: the learner asked for one)."""
     native = language_name(user.native_lang)
     target = language_name(user.target_lang)
     gap = (
@@ -292,7 +314,8 @@ def build_turn_reminder(
         focus += f" {practice}: {_inline_items(to_practice, with_notes=False)}."
     return (
         f"<reminder>Not from {user.display_name} - a private note for you. You're {persona.name}; it's "
-        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{subject}{note}{focus} Never ask them to "
+        f"{_persona_moment(persona)} where you are.{gap} {language_rule}{subject}{note}{focus}"
+        f"{' ' + photo_offer(requested=photo_requested) if offer_photo else ''} Never ask them to "
         "repeat themselves - if something's unclear, ask what they mean. Never mention this note."
         "</reminder>"
     )

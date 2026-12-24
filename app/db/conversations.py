@@ -4,7 +4,16 @@ import json
 import sqlite3
 
 from app.db.connection import get_connection
-from app.db.models import Conversation, Correction, ItemOutcome, Message, MessageRole, Proficiency, ReadingSpan
+from app.db.models import (
+    Conversation,
+    Correction,
+    ItemOutcome,
+    Message,
+    MessagePhoto,
+    MessageRole,
+    Proficiency,
+    ReadingSpan,
+)
 
 
 def _row_to_conversation(row: sqlite3.Row) -> Conversation:
@@ -36,6 +45,14 @@ def _row_to_message(row: sqlite3.Row) -> Message:
         created_at=row["created_at"],
         correction=Correction(kind=row["correction_kind"], corrected=row["corrected"], explanation=row["explanation"])
         if "correction_kind" in row.keys() and row["correction_kind"] is not None
+        else None,
+        photo=MessagePhoto(
+            message_id=row["id"],
+            description=row["photo_description"],
+            status=row["photo_status"],
+            file=row["photo_file"],
+        )
+        if "photo_status" in row.keys() and row["photo_status"] is not None
         else None,
     )
 
@@ -130,14 +147,23 @@ def get_messages(conversation_id: int, help_key: str | None = None) -> list[Mess
     with get_connection() as conn:
         rows = conn.execute(
             """
-            SELECT m.*, r.spans_json, k.kind AS correction_kind, k.corrected, k.explanation FROM messages m
+            SELECT m.*, r.spans_json, k.kind AS correction_kind, k.corrected, k.explanation,
+                   p.description AS photo_description, p.status AS photo_status, p.file AS photo_file
+            FROM messages m
             LEFT JOIN message_readings r ON r.message_id = m.id AND r.help_key = ?
             LEFT JOIN message_corrections k ON k.message_id = m.id
+            LEFT JOIN message_photos p ON p.message_id = m.id
             WHERE m.conversation_id = ? ORDER BY m.id ASC
             """,
             (help_key, conversation_id),
         ).fetchall()
     return [_row_to_message(row) for row in rows]
+
+
+def get_message_conversation_id(message_id: int) -> int | None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT conversation_id FROM messages WHERE id = ?", (message_id,)).fetchone()
+    return int(row[0]) if row is not None else None
 
 
 def get_messages_missing_readings(conversation_id: int, help_key: str, limit: int) -> list[Message]:

@@ -14,12 +14,13 @@ from app.db.models import Message
 class Avatar:
     initials: str
     hue: int  # 0-359, stable per name, so a persona keeps its colour everywhere
+    image_url: str | None = None  # the persona's picture, once made; initials until then
 
 
-def avatar_for(name: str) -> Avatar:
+def avatar_for(name: str, image_url: str | None = None) -> Avatar:
     words = [w for w in name.replace("-", " ").split() if w]
     initials = "".join(w[0] for w in words[:2]).upper() or "?"
-    return Avatar(initials=initials, hue=zlib.crc32(name.encode()) % 360)
+    return Avatar(initials=initials, hue=zlib.crc32(name.encode()) % 360, image_url=image_url)
 
 
 @dataclass(frozen=True)

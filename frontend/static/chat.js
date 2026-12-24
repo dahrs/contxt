@@ -23,10 +23,13 @@
     return current ? current.dataset.status : "idle";
   }
 
-  // A reply on its way, or reading help still being added to the messages.
+  // A reply on its way, or reading help or a photo still being added to the messages.
   function waiting() {
     const current = thread();
-    return status() === "pending" || (current !== null && current.dataset.readings === "pending");
+    return (
+      status() === "pending" ||
+      (current !== null && (current.dataset.readings === "pending" || current.dataset.photos === "pending"))
+    );
   }
 
   // The subject can change mid-conversation; the thread carries the current one.

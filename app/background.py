@@ -12,6 +12,8 @@ log = get_logger(__name__)
 
 T = TypeVar("T")
 
+_started: list[threading.Thread] = []
+
 
 def run_in_background(name: str, target: Callable[[], None]) -> None:
     """Runs `target` on a daemon thread. The thread is a boundary: anything it raises is logged."""
@@ -22,7 +24,21 @@ def run_in_background(name: str, target: Callable[[], None]) -> None:
         except Exception:
             log.exception("background task %s failed", name)
 
-    threading.Thread(target=_boundary, name=name, daemon=True).start()
+    thread = threading.Thread(target=_boundary, name=name, daemon=True)
+    _started.append(thread)
+    thread.start()
+
+
+def wait_for_background(timeout_seconds: float) -> None:
+    """For a script about to exit: waits (up to `timeout_seconds` in all) for the background tasks it
+    started - reading help, photos - which would otherwise die with it, half done."""
+    deadline = datetime.now(UTC) + timedelta(seconds=timeout_seconds)
+    while _started:
+        remaining = (deadline - datetime.now(UTC)).total_seconds()
+        if remaining <= 0:
+            log.warning("%d background task(s) still running at exit", len(_started))
+            return
+        _started.pop().join(remaining)
 
 
 def start_concurrently(name: str, target: Callable[[], T]) -> Callable[[], T]:

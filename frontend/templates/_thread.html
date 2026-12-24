@@ -1,8 +1,9 @@
-<div id="thread" data-status="{{ conversation.reply_status }}" data-topic="{{ conversation.topic }}"{% if readings_pending %} data-readings="pending"{% endif %}>
+<div id="thread" data-status="{{ conversation.reply_status }}" data-topic="{{ conversation.topic }}"{% if readings_pending %} data-readings="pending"{% endif %}{% if photos_pending %} data-photos="pending"{% endif %}>
   {% for entry in entries %}
   {% set message = entry.message %}
   {% if entry.day_label %}<div class="day-separator" role="separator"><span>{{ entry.day_label }}</span></div>{% endif %}
-  <div dir="auto" class="bubble {{ message.role }}{% if entry.starts_group %} group-start{% endif %}{% if entry.ends_group %} group-end{% endif %}" title="{{ entry.time }}">
+  {% if message.text %}
+  <div dir="auto" class="bubble {{ message.role }}{% if entry.starts_group %} group-start{% endif %}{% if entry.ends_group and not message.photo %} group-end{% endif %}" title="{{ entry.time }}">
     {%- if message.readings -%}
       {%- for span in message.readings -%}
         {%- if not span.reading -%}{{ span.text }}
@@ -11,6 +12,15 @@
       {%- endfor -%}
     {%- else -%}{{ message.text }}{%- endif -%}
   </div>
+  {% endif %}
+  {% set photo = message.photo %}
+  {% if photo and photo.status == "ready" %}
+  <a class="photo-bubble {{ message.role }}" href="/images/chat/{{ message.id }}" target="_blank" rel="noopener" title="{{ entry.time }}">
+    <img src="/images/chat/{{ message.id }}" alt="Photo from {{ persona_name }}" width="128" height="128" loading="lazy">
+  </a>
+  {% elif photo and photo.status == "pending" %}
+  <div class="photo-bubble {{ message.role }} photo-pending" role="status" aria-label="{{ persona_name }} is sending a photo"><span aria-hidden="true">📷</span></div>
+  {% endif %}
   {% set note = message.correction %}
   {% if note and note.kind in ("fix", "better") %}
   <div class="correction" role="note" aria-label="{{ 'Correction' if note.kind == 'fix' else 'A more natural way to say it' }}">

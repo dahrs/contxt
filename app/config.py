@@ -37,10 +37,27 @@ class Settings(BaseSettings):
     # Daily reminder emails are sent by a loop inside the web app (app/notifications/reminders.py).
     reminder_loop_enabled: bool = True
     invite_code_hashes: str = ""
+    # Persona avatars and photos in conversations (Google Gemini image API). Off until switched on; also
+    # needs the API key. Off, personas keep their initials and send no photos.
+    images_enabled: bool = False
+    gemini_api_key: str = ""
+    gemini_image_model: str = "gemini-nano-banana-3"
+    gemini_timeout_seconds: int = 120
+    photos_per_user_per_day: int = 20
+    # Persona messages, in the same conversation, since its last photo before another can be offered.
+    photo_min_messages_between: int = 6
 
     @property
     def db_path(self) -> Path:
         return self.data_dir / "contxt.sqlite3"
+
+    @property
+    def images_dir(self) -> Path:
+        return self.data_dir / "images"
+
+    @property
+    def images_available(self) -> bool:
+        return self.images_enabled and bool(self.gemini_api_key)
 
     @property
     def resolved_default_timezone(self) -> str:

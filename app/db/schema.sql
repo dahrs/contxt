@@ -96,7 +96,9 @@ CREATE TABLE IF NOT EXISTS personas (
     timezone TEXT NOT NULL,
     daily_routine TEXT NOT NULL,
     free_hours_json TEXT NOT NULL,
-    is_beginner_teacher INTEGER NOT NULL DEFAULT 0
+    is_beginner_teacher INTEGER NOT NULL DEFAULT 0,
+    avatar_file TEXT,
+    avatar_kind TEXT CHECK (avatar_kind IN ('selfie', 'hobby', 'random'))
 );
 
 CREATE TABLE IF NOT EXISTS persona_interests (
@@ -233,6 +235,15 @@ CREATE TABLE IF NOT EXISTS message_corrections (
     corrected TEXT NOT NULL DEFAULT '',
     explanation TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS message_photos (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ready', 'failed')),
+    file TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_message_photos_created ON message_photos (created_at);
 
 CREATE TABLE IF NOT EXISTS generation_jobs (
     key TEXT PRIMARY KEY,
