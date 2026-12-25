@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
+from app.config import settings
 from app.llm.claude_cli_client import ClaudeCliClient, ClaudeCliError
 from app.llm.client import LLMError
 
@@ -80,7 +81,32 @@ def test__judge_requests_and_validates_structured_output_without_persisting_a_se
     assert verdict == _Verdict(ok=True)
     assert json.loads(_flag_value(command, "--json-schema")) == _Verdict.model_json_schema()
     assert "--no-session-persistence" in command
-    assert _flag_value(command, "--effort") == "low"
+
+
+def test__generate_uses_the_chat_model_and_effort_unless_the_call_names_others(
+    fake_run: _FakeRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "claude_chat_model", "chat-model")
+    monkeypatch.setattr(settings, "claude_chat_effort", "low")
+    ClaudeCliClient().generate("system", None, "hi")
+    ClaudeCliClient().generate("system", None, "hi", model="other-model", effort="high")
+
+    default, chosen = (command for command, _ in fake_run.calls)
+    assert (_flag_value(default, "--model"), _flag_value(default, "--effort")) == ("chat-model", "low")
+    assert (_flag_value(chosen, "--model"), _flag_value(chosen, "--effort")) == ("other-model", "high")
+
+
+def test__judge_uses_the_judge_model_and_effort_unless_the_call_names_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = _FakeRun(_payload(structured_output={"ok": True}))
+    monkeypatch.setattr("app.llm.claude_cli_client.subprocess.run", run)
+    monkeypatch.setattr(settings, "claude_judge_model", "judge-model")
+    monkeypatch.setattr(settings, "claude_judge_effort", "medium")
+    ClaudeCliClient().judge("system", "message", _Verdict)
+    ClaudeCliClient().judge("system", "message", _Verdict, model="other-model", effort="high")
+
+    default, chosen = (command for command, _ in run.calls)
+    assert (_flag_value(default, "--model"), _flag_value(default, "--effort")) == ("judge-model", "medium")
+    assert (_flag_value(chosen, "--model"), _flag_value(chosen, "--effort")) == ("other-model", "high")
 
 
 def test__judge_raises_when_structured_output_does_not_match(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -244,6 +244,13 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 10;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- Reading-help instructions get refined into a full rulebook after their quick first draft.
+    ALTER TABLE reading_help_options ADD COLUMN refined_at TEXT;
+    PRAGMA user_version = 11;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)

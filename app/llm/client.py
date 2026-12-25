@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Literal, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 from pydantic import BaseModel
 
+from app.config import Effort
+
 ResponseT = TypeVar("ResponseT", bound=BaseModel)
-Effort = Literal["low", "medium", "high"]
 
 
 class LLMError(Exception):
@@ -13,9 +14,18 @@ class LLMError(Exception):
 
 
 class LLMClient(Protocol):
-    def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
+    def generate(
+        self,
+        system_prompt: str,
+        session_id: str | None,
+        user_message: str,
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> tuple[str, str]:
         """Next conversational turn, returning (reply_text, session_id). `system_prompt` only applies
-        when starting a session (session_id None); a resumed session keeps the prompt it started with."""
+        when starting a session (session_id None); a resumed session keeps the prompt it started with.
+        `model`/`effort` default to the chat settings."""
         ...
 
     def judge(
@@ -25,7 +35,9 @@ class LLMClient(Protocol):
         response_model: type[ResponseT],
         *,
         timeout_seconds: int | None = None,
-        effort: Effort = "low",
+        model: str | None = None,
+        effort: Effort | None = None,
     ) -> ResponseT:
-        """One-off structured call, validated against `response_model`. No session continuity."""
+        """One-off structured call, validated against `response_model`. No session continuity.
+        `model`/`effort` default to the judge settings."""
         ...

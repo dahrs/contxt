@@ -6,8 +6,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from app.config import settings
-from app.llm.client import Effort, LLMError, ResponseT
+from app.config import Effort, settings
+from app.llm.client import LLMError, ResponseT
 
 # No tools at all: a chat user must never be able to steer a persona into reading files (the repo
 # holds .env), and the built-in tool definitions would otherwise add ~26k input tokens to every call.
@@ -18,7 +18,7 @@ class ClaudeCliError(LLMError):
     """The `claude` CLI subprocess failed or returned an unusable result."""
 
 
-def _run(args: list[str], stdin_text: str, timeout_seconds: int) -> dict[str, Any]:
+def _run(model: str, args: list[str], stdin_text: str, timeout_seconds: int) -> dict[str, Any]:
     """Runs `claude -p` with the prompt on stdin (keeps long prompts out of argv) and returns its JSON result."""
     command = [
         settings.claude_cli_path,
@@ -26,7 +26,7 @@ def _run(args: list[str], stdin_text: str, timeout_seconds: int) -> dict[str, An
         "--output-format",
         "json",
         "--model",
-        settings.claude_model,
+        model,
         *_ISOLATION_ARGS,
         *args,
     ]
@@ -56,10 +56,18 @@ def _run(args: list[str], stdin_text: str, timeout_seconds: int) -> dict[str, An
 class ClaudeCliClient:
     """LLMClient backed by the locally authenticated `claude` CLI (the owner's subscription, no API key)."""
 
-    def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
+    def generate(
+        self,
+        system_prompt: str,
+        session_id: str | None,
+        user_message: str,
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> tuple[str, str]:
         args = ["--system-prompt", system_prompt] if session_id is None else ["--resume", session_id]
-        args += ["--effort", settings.claude_chat_effort]
-        payload = _run(args, user_message, settings.claude_timeout_seconds)
+        args += ["--effort", effort or settings.claude_chat_effort]
+        payload = _run(model or settings.claude_chat_model, args, user_message, settings.claude_timeout_seconds)
         text = payload.get("result")
         new_session_id = payload.get("session_id")
         if not isinstance(text, str) or not text.strip() or not isinstance(new_session_id, str):
@@ -73,7 +81,8 @@ class ClaudeCliClient:
         response_model: type[ResponseT],
         *,
         timeout_seconds: int | None = None,
-        effort: Effort = "low",
+        model: str | None = None,
+        effort: Effort | None = None,
     ) -> ResponseT:
         args = [
             "--system-prompt",
@@ -82,9 +91,11 @@ class ClaudeCliClient:
             json.dumps(response_model.model_json_schema()),
             "--no-session-persistence",
             "--effort",
-            effort,
+            effort or settings.claude_judge_effort,
         ]
-        payload = _run(args, user_message, timeout_seconds or settings.claude_timeout_seconds)
+        payload = _run(
+            model or settings.claude_judge_model, args, user_message, timeout_seconds or settings.claude_timeout_seconds
+        )
         try:
             return response_model.model_validate(payload.get("structured_output"))
         except ValidationError as exc:

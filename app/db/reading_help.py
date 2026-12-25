@@ -16,6 +16,7 @@ def _row_to_option(row: sqlite3.Row) -> ReadingHelpOption:
         applies_to=row["applies_to"],
         display=row["display"],
         is_default=bool(row["is_default"]),
+        refined=row["refined_at"] is not None,
     )
 
 
@@ -46,7 +47,8 @@ def save_help_options(native_lang: str, target_lang: str, options: list[ReadingH
         )
         conn.executemany(
             "INSERT INTO reading_help_options (native_lang, target_lang, key, position, label, description, example, "
-            "instructions, applies_to, display, is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "instructions, applies_to, display, is_default, refined_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END)",
             [
                 (
                     native_lang,
@@ -60,7 +62,33 @@ def save_help_options(native_lang: str, target_lang: str, options: list[ReadingH
                     option.applies_to,
                     option.display,
                     option.is_default,
+                    option.refined,
                 )
                 for position, option in enumerate(options)
             ],
+        )
+
+
+def set_refined_instructions(native_lang: str, target_lang: str, key: str, instructions: str) -> None:
+    """Replaces an option's instructions with their refined version, and drops the help already given
+    with the old ones in that pair's conversations, so recent messages get it again from the new ones."""
+    with get_connection() as conn:
+        updated = conn.execute(
+            "UPDATE reading_help_options SET instructions = ?, refined_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+            "WHERE native_lang = ? AND target_lang = ? AND key = ?",
+            (instructions, native_lang, target_lang, key),
+        ).rowcount
+        if not updated:
+            raise KeyError(f"no reading help option {key!r} for {native_lang}->{target_lang}")
+        conn.execute(
+            """
+            DELETE FROM message_readings
+            WHERE help_key = ? AND message_id IN (
+                SELECT m.id FROM messages m
+                JOIN conversations c ON c.id = m.conversation_id
+                JOIN personas p ON p.id = c.persona_id
+                WHERE c.native_lang = ? AND p.target_lang = ?
+            )
+            """,
+            (key, native_lang, target_lang),
         )

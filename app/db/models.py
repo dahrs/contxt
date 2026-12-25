@@ -172,6 +172,7 @@ class ReadingHelpOption(BaseModel):
     applies_to: ReadingHelpTarget  # Han characters only (furigana, pinyin), or every word
     display: ReadingHelpDisplay  # over the text (ruby), or the text itself rewritten with marks added
     is_default: bool
+    refined: bool = False  # instructions reworked into a full rulebook (app/readings/refine.py)
 
 
 class ReadingSpan(BaseModel):

@@ -97,6 +97,23 @@ def test_build_spans_accepts_standalone_marks_inline() -> None:
     assert spans == [ReadingSpan(text="はし", reading="は↓し", inline=True)]
 
 
+def test_build_spans_joins_tied_words_without_the_space_between() -> None:
+    text = "Les amis sont arrivés, ils ont"
+    pieces = [(0, 3), (4, 8), (9, 13), (14, 21), (23, 26), (27, 30)]
+    answers = {
+        1: [_Part(text="Les", reading="Les‿")],
+        2: [_Part(text="amis", reading="ami[s]")],
+        4: [_Part(text="arrivés", reading="‿arrivé[s]")],  # tie written on the next word: moved back
+        5: [_Part(text="ils", reading="ils‿")],
+    }
+
+    spans = build_spans(text, pieces, answers, _STRESS)
+
+    assert "".join(span.text for span in spans) == text
+    shown = "".join(span.reading if span.inline and span.reading else span.text for span in spans)
+    assert shown == "Les‿ami[s] sont‿arrivé[s], ils‿ont"
+
+
 def test_build_spans_shows_inline_help_that_changes_letters_above_instead() -> None:
     spans = build_spans("今日", [(0, 2)], {1: [_Part(text="今日", reading="きょ↓う")]}, _STRESS)
     assert spans == [ReadingSpan(text="今日", reading="きょ↓う")]

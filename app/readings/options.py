@@ -18,6 +18,7 @@ from app.db.reading_help import list_help_options, save_help_options
 from app.languages import language_name
 from app.llm import get_llm_client
 from app.logging import get_logger
+from app.readings.refine import request_refinement
 
 log = get_logger(__name__)
 
@@ -138,6 +139,8 @@ def ensure_help_options(native_lang: str, target_lang: str) -> list[ReadingHelpO
             retry_after=_RETRY_AFTER,
         )
         options = list_help_options(native_lang, target_lang)  # a synchronous run (tests) is already done
+    if options:
+        request_refinement(native_lang, target_lang, options)
     return options
 
 

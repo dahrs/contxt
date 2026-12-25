@@ -72,7 +72,12 @@ every model call (no API key).
   after it's delivered (`readings/fill.py`); switching options fills in the conversation's recent
   messages. The code finds the pieces that get help and checks the model's answer: parts must join back
   into the exact text, and inline help (stress or vowel marks) may only add marks. Shown above the words
-  (`<ruby>`), or in place for inline marks.
+  (`<ruby>`), or in place for inline marks; a liaison tie joins its two words without the space.
+  The options' first-draft instructions come from one quick call, so learners can pick help right away;
+  in the background each option's instructions are then refined into a full rulebook
+  (`readings/refine.py`: draft with every case, exception and notation spelled out, try it on tricky
+  messages, review the results and fix the rules), once per pair for all its learners, and recent
+  messages get their help again with the new rules.
 - **Pages** (`frontend/`, view helpers in `app/routes/display.py`): server-rendered Jinja2 with one small
   script for the chat (optimistic send, Enter to send / Shift+Enter for a new line, polling while a reply
   is on its way). Full-screen on phones, light/dark following the system. The conversation list marks
@@ -124,6 +129,10 @@ uv run python scripts/generate_milestones.py
 Personas and skill items are generated on demand. These scripts only pre-fill them:
 `scripts/generate_personas.py <target_lang>`, `scripts/generate_skill_items.py <native> <target>` and
 `scripts/generate_reading_help.py <native> <target>` (which also regenerates a pair's reading-help options).
+`scripts/refine_reading_help.py <native> <target>` refines a pair's reading-help rules now (`--key`,
+`--redo`), or stores hand-checked ones with `--key <option> --instructions-file <file>`; those live in
+`app/readings/rules/` (`<native>-<target>-<key>.txt`, e.g. the English->French liaison rules, 96% of
+words right on a hand-checked set).
 `scripts/generate_avatars.py <target_lang>` makes missing persona avatars (`--persona-id`, `--kind`,
 `--redo`, `--limit`; each is a paid Gemini call).
 Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
@@ -136,7 +145,9 @@ Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 | `INVITE_CODE_HASHES` | Comma-separated bcrypt hashes of valid signup invite codes |
 | `CLAUDE_CLI_PATH` | Absolute path to `claude` (systemd's PATH doesn't include `~/.local/bin`) |
 | `CLAUDE_TIMEOUT_SECONDS` | Per-call timeout (default 120) |
-| `CLAUDE_MODEL`, `CLAUDE_CHAT_EFFORT` | Model alias and reasoning effort for persona replies |
+| `CLAUDE_CHAT_MODEL`, `CLAUDE_CHAT_EFFORT` | Model (alias or full id) and effort for persona replies (default `opus`, `low`) |
+| `CLAUDE_JUDGE_MODEL`, `CLAUDE_JUDGE_EFFORT` | The same for every other check and generation (default `opus`, `low`; some calls ask for more effort themselves) |
+| `READING_HELP_MODEL`, `READING_HELP_EFFORT`, `READING_HELP_TIMEOUT_SECONDS` | Annotating messages with reading help and refining its rules (default `opus`, `high`, 600 s) |
 | `SMTP_*` | Daily reminder emails (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS`; STARTTLS, e.g. Gmail on 587 with an app password). Without them no email is sent and a warning is logged |
 | `PUBLIC_URL` | The address learners use, for links in emails |
 | `DEFAULT_TIMEZONE` | Learners' timezone until they pick one in Settings (default: the server's) |

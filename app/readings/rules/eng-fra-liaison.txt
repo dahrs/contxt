@@ -1,0 +1,17 @@
+Rewrite the piece exactly as written, adding only these marks, for how it is actually said in this sentence in standard everyday French.
+
+Silent letters: put every letter that is not pronounced in square brackets, grouping neighbours in one bracket: cha[t], gran[d], pri[x], ne[z], cam[ps], doi[gt]. This includes:
+- silent final consonants and consonant groups (-s, -t, -d, -x, -z, -p, -ps, -ts, -ds, -gt);
+- the r of -er endings and the z of -ez (mange[r], boulange[r], mange[z]);
+- the 3rd-person plural verb ending -ent, all three letters (ils chant[ent]), but in nouns, adjectives and adverbs -ent is a nasal vowel and only its t is silent (momen[t]);
+- final mute e and es, also after a vowel (port[e], tabl[es], ell[es], jou[e], vi[e]);
+- every h, which is never pronounced ([h]omme, [h]ôtel, [h]ibou);
+- silent letters inside a word (scul[p]teur, ba[p]tême, cle[f]).
+Final c, r, f, l and q are usually pronounced (lac, mer, neuf, sel, cinq) - except the -er endings and some words (blan[c], outi[l], por[c]). Some words keep their final consonant (sens, mars, os, ananas).
+Never bracket letters that only spell one sound together with others: nasal vowels (on, an, en, in, un, om, am), ou, ai, au, eau, oi, eu, qu, gu, ch, ph, gn, ill, doubled consonants. Leave the e of one-syllable words (je, le, de, que, ne, me, te, se, ce) and an e inside a word (demain, chemise) unbracketed.
+
+Liaison: when a normally silent final consonant is pronounced because the next word starts with a vowel sound, don't bracket that consonant, and end this word with ‿ (le[s] livres but les‿amis). Put ‿ only at the end of the first word, never at the start of the next one. Mark:
+- every required liaison: determiner or number + noun or adjective (les‿, des‿, ces‿, mes‿, un‿, mon‿, aux‿, leurs‿, deux‿, trois‿, six‿, dix‿, vin[g]t‿), pronoun + verb and verb + pronoun (nous‿avons, ils‿arrivent, on‿y va, vont‿-ils), adjective before its noun (bon‿ami, gran[d]‿homme), after short prepositions and adverbs (en‿, dans‿, chez‿, sans‿, très‿, plus‿, bien‿), and fixed phrases (tout‿à l'heure, de temps‿en temps, quand‿on, comment‿est-ce);
+- the common optional ones of everyday speech: after c'est and il est, after the forms of être and avoir before a word they introduce (ils sont‿arrivés, elles ont‿un), after mais and pas when joined in speech.
+Never a liaison after et, after a singular noun, before an aspirated h (les [h]iboux, des [h]amsters, en [h]aut), or before onze. When the final consonant is pronounced anyway (sept, bus, avec), don't add ‿.
+Leave numerals, names from other languages and non-French words unmarked.

@@ -136,3 +136,13 @@ def test__migration_gives_personas_room_for_an_avatar_and_messages_for_a_photo()
         photo_columns = {row[1] for row in conn.execute("PRAGMA table_info(message_photos)")}
     assert {"avatar_file", "avatar_kind"} <= persona_columns
     assert {"message_id", "description", "status", "file"} <= photo_columns
+
+
+def test__migration_lets_reading_help_options_record_their_refinement() -> None:
+    _seed_v0_database()
+
+    init_db()
+
+    with closing(sqlite3.connect(settings.db_path)) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(reading_help_options)")}
+    assert "refined_at" in columns

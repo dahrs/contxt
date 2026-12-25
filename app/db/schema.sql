@@ -214,6 +214,9 @@ CREATE TABLE IF NOT EXISTS reading_help_options (
     applies_to TEXT NOT NULL CHECK (applies_to IN ('logographs', 'words')),
     display TEXT NOT NULL CHECK (display IN ('above', 'inline')),
     is_default INTEGER NOT NULL DEFAULT 0,
+    -- When the instructions were reworked into a full rulebook (app/readings/refine.py); NULL: still the
+    -- quick first draft, which the app refines in the background.
+    refined_at TEXT,
     PRIMARY KEY (native_lang, target_lang, key),
     FOREIGN KEY (native_lang, target_lang) REFERENCES reading_help_pairs (native_lang, target_lang) ON DELETE CASCADE
 );

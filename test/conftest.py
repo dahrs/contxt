@@ -9,9 +9,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 
-from app.config import settings
+from app.config import Effort, settings
 from app.db.connection import init_db
-from app.llm.client import Effort, ResponseT
+from app.llm.client import ResponseT
 from app.main import app
 
 
@@ -72,7 +72,7 @@ class _NoLLMClient:
     """Default for every test: a code path that reaches a real model call without use_fake_llm fails
     loudly instead of shelling out to the real `claude` CLI."""
 
-    def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
+    def generate(self, *args: object, **kwargs: object) -> tuple[str, str]:
         raise AssertionError("unexpected LLM generate() call - use the use_fake_llm fixture")
 
     def judge(self, *args: object, **kwargs: object) -> Any:
@@ -100,8 +100,18 @@ class FakeLLMClient:
         self.judge_responses: dict[type[BaseModel], JudgeResponse] = {}
         self.generate_calls: list[tuple[str, str | None, str]] = []
         self.judge_calls: list[tuple[str, str, type[BaseModel]]] = []
+        # (response model name, model, effort) for every judge() call, to check what a call asks for.
+        self.judge_settings: list[tuple[str, str | None, Effort | None]] = []
 
-    def generate(self, system_prompt: str, session_id: str | None, user_message: str) -> tuple[str, str]:
+    def generate(
+        self,
+        system_prompt: str,
+        session_id: str | None,
+        user_message: str,
+        *,
+        model: str | None = None,
+        effort: Effort | None = None,
+    ) -> tuple[str, str]:
         self.generate_calls.append((system_prompt, session_id, user_message))
         if isinstance(self.generate_response, Exception):
             raise self.generate_response
@@ -114,9 +124,11 @@ class FakeLLMClient:
         response_model: type[ResponseT],
         *,
         timeout_seconds: int | None = None,
-        effort: Effort = "low",
+        model: str | None = None,
+        effort: Effort | None = None,
     ) -> ResponseT:
         self.judge_calls.append((system_prompt, user_message, response_model))
+        self.judge_settings.append((response_model.__name__, model, effort))
         configured = self.judge_responses.get(response_model)
         if isinstance(configured, Exception):
             raise configured

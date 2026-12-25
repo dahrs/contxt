@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+Effort = Literal["low", "medium", "high"]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CONTXT_", env_file=".env")
@@ -13,9 +15,18 @@ class Settings(BaseSettings):
     log_dir: Path = Path("logs")
     session_secret_key: str = "dev-secret-change-me"
     claude_cli_path: str = "claude"
-    claude_model: str = "sonnet"
     claude_timeout_seconds: int = 120
-    claude_chat_effort: Literal["low", "medium", "high"] = "medium"
+    # Model (CLI alias or full id) and effort per kind of call. Chat: the personas' replies. Judge: every
+    # other check (turn assessment, review, corrections, generation...); calls that need more thought ask
+    # for a higher effort themselves. Reading help: annotating messages - measured on a hand-checked French
+    # liaison set (opus/high 96% of words right, opus/low 92%, sonnet/low 72%), and it runs in the background.
+    claude_chat_model: str = "opus"
+    claude_chat_effort: Effort = "low"
+    claude_judge_model: str = "opus"
+    claude_judge_effort: Effort = "low"
+    reading_help_model: str = "opus"
+    reading_help_effort: Effort = "high"
+    reading_help_timeout_seconds: int = 600
     reply_attempts: int = 3
     new_items_per_session: int = 2
     max_due_items_per_session: int = 3

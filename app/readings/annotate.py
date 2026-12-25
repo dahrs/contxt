@@ -13,6 +13,7 @@ import unicodedata
 
 from pydantic import BaseModel
 
+from app.config import settings
 from app.db.models import ReadingHelpOption, ReadingSpan
 from app.languages import language_name
 from app.llm.client import LLMClient
@@ -120,6 +121,7 @@ def build_spans(
         cursor = end
     if cursor < len(text):
         spans.append(ReadingSpan(text=text[cursor:]))
+    spans = _join_ties(spans)
     # Neighbouring plain spans merge, to keep what's stored and rendered small.
     merged: list[ReadingSpan] = []
     for span in spans:
@@ -128,6 +130,44 @@ def build_spans(
         else:
             merged.append(span)
     return merged
+
+
+TIE = "‿"
+
+
+def _is_word(span: ReadingSpan) -> bool:
+    return (span.reading is None or span.inline) and _is_wordy(span.text[-1:])
+
+
+def _join_ties(spans: list[ReadingSpan]) -> list[ReadingSpan]:
+    """A liaison tie ‿ joins two words, so the space between them shouldn't show: "les‿amis", not
+    "les‿ amis". The tied word's span takes in the space (its text still holds it, so the texts still join
+    back into the message; an inline span shows only its reading). A tie written at the start of the next
+    word ("les ‿amis") is moved to the end of the word before it."""
+    spans = list(spans)
+    for index, span in enumerate(spans):
+        if not (span.inline and span.reading and span.reading.startswith(TIE)):
+            continue
+        reading = span.reading.lstrip(TIE)
+        spans[index] = span.model_copy(
+            update={"reading": reading if reading != span.text else None, "inline": reading != span.text}
+        )
+        before = index - 1
+        if before >= 0 and not spans[before].text.strip():
+            before -= 1
+        if before >= 0 and _is_word(spans[before]):
+            previous = spans[before]
+            spans[before] = ReadingSpan(
+                text=previous.text, reading=(previous.reading or previous.text) + TIE, inline=True
+            )
+    for index in range(len(spans) - 1):
+        span, following = spans[index], spans[index + 1]
+        if span.inline and span.reading and span.reading.endswith(TIE) and following.reading is None:
+            gap = len(following.text) - len(following.text.lstrip())
+            if gap:
+                spans[index] = span.model_copy(update={"text": span.text + following.text[:gap]})
+                spans[index + 1] = following.model_copy(update={"text": following.text[gap:]})
+    return [span for span in spans if span.text]
 
 
 def _prompt(native_lang: str, target_lang: str, option: ReadingHelpOption) -> str:
@@ -193,7 +233,12 @@ def _annotate_batch(
         for number, index, (start, end) in numbered
     )
     result = llm.judge(
-        _prompt(native_lang, target_lang, option), f"Messages:\n{messages}\n\nPieces:\n{pieces}", _PiecesHelp
+        _prompt(native_lang, target_lang, option),
+        f"Messages:\n{messages}\n\nPieces:\n{pieces}",
+        _PiecesHelp,
+        timeout_seconds=settings.reading_help_timeout_seconds,
+        model=settings.reading_help_model,
+        effort=settings.reading_help_effort,
     )
     answers = {entry.number: entry.parts for entry in result.pieces}
     missing = [number for number, _, _ in numbered if not answers.get(number)]
