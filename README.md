@@ -132,7 +132,8 @@ Personas and skill items are generated on demand. These scripts only pre-fill th
 `scripts/refine_reading_help.py <native> <target>` refines a pair's reading-help rules now (`--key`,
 `--redo`), or stores hand-checked ones with `--key <option> --instructions-file <file>`; those live in
 `app/readings/rules/` (`<native>-<target>-<key>.txt`, e.g. the English->French liaison rules, 96% of
-words right on a hand-checked set).
+words right on a hand-checked set). To measure reading help for any pair against a hand-checked answer
+key, or compare models and instructions, see `eval/reading_help/README.md` (manual only, never run by the app).
 `scripts/generate_avatars.py <target_lang>` makes missing persona avatars (`--persona-id`, `--kind`,
 `--redo`, `--limit`; each is a paid Gemini call).
 Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.

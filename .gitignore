@@ -222,3 +222,6 @@ __marimo__/
 # contxt
 /data/
 /logs/
+
+# Reading-help evaluation runs (eval/reading_help/README.md)
+/eval/reading_help/results/

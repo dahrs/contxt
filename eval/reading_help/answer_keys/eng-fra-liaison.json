@@ -1,0 +1,1289 @@
+{
+ "native_lang": "eng",
+ "target_lang": "fra",
+ "help_key": "liaison",
+ "scorer": "marks",
+ "notes": "Hand-checked by Claude (2026-12-25), corrected once against model output; not yet reviewed by a native speaker. Silent letters in [brackets], a liaison tie ‿ at the end of the first word. Where a word can rightly go either way (an optional liaison, a schwa that may or may not be said), every accepted form is listed.",
+ "messages": [
+  {
+   "text": "Salut ! Ça fait longtemps, hein !",
+   "pieces": [
+    {
+     "piece": "Salut",
+     "accept": [
+      "Salu[t]"
+     ]
+    },
+    {
+     "piece": "Ça",
+     "accept": [
+      "Ça"
+     ]
+    },
+    {
+     "piece": "fait",
+     "accept": [
+      "fai[t]"
+     ]
+    },
+    {
+     "piece": "longtemps",
+     "accept": [
+      "lon[g]tem[ps]"
+     ]
+    },
+    {
+     "piece": "hein",
+     "accept": [
+      "[h]ein"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Les enfants sont allés chez eux après l'école.",
+   "pieces": [
+    {
+     "piece": "Les",
+     "accept": [
+      "Les‿"
+     ]
+    },
+    {
+     "piece": "enfants",
+     "accept": [
+      "enfan[ts]"
+     ]
+    },
+    {
+     "piece": "sont",
+     "accept": [
+      "son[t]",
+      "sont‿"
+     ]
+    },
+    {
+     "piece": "allés",
+     "accept": [
+      "allé[s]"
+     ]
+    },
+    {
+     "piece": "chez",
+     "accept": [
+      "chez‿"
+     ]
+    },
+    {
+     "piece": "eux",
+     "accept": [
+      "eu[x]"
+     ]
+    },
+    {
+     "piece": "après",
+     "accept": [
+      "aprè[s]"
+     ]
+    },
+    {
+     "piece": "l'école",
+     "accept": [
+      "l'écol[e]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Un ami m'a dit qu'il y a une fête samedi soir.",
+   "pieces": [
+    {
+     "piece": "Un",
+     "accept": [
+      "Un‿"
+     ]
+    },
+    {
+     "piece": "ami",
+     "accept": [
+      "ami"
+     ]
+    },
+    {
+     "piece": "m'a",
+     "accept": [
+      "m'a"
+     ]
+    },
+    {
+     "piece": "dit",
+     "accept": [
+      "di[t]"
+     ]
+    },
+    {
+     "piece": "qu'il",
+     "accept": [
+      "qu'il",
+      "q[u]'il"
+     ]
+    },
+    {
+     "piece": "y",
+     "accept": [
+      "y"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "une",
+     "accept": [
+      "un[e]"
+     ]
+    },
+    {
+     "piece": "fête",
+     "accept": [
+      "fêt[e]"
+     ]
+    },
+    {
+     "piece": "samedi",
+     "accept": [
+      "samedi",
+      "sam[e]di"
+     ]
+    },
+    {
+     "piece": "soir",
+     "accept": [
+      "soir"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "On a mangé des haricots verts et une tarte aux pommes.",
+   "pieces": [
+    {
+     "piece": "On",
+     "accept": [
+      "On‿"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "mangé",
+     "accept": [
+      "mangé"
+     ]
+    },
+    {
+     "piece": "des",
+     "accept": [
+      "de[s]"
+     ]
+    },
+    {
+     "piece": "haricots",
+     "accept": [
+      "[h]arico[ts]"
+     ]
+    },
+    {
+     "piece": "verts",
+     "accept": [
+      "ver[ts]"
+     ]
+    },
+    {
+     "piece": "et",
+     "accept": [
+      "e[t]"
+     ]
+    },
+    {
+     "piece": "une",
+     "accept": [
+      "un[e]"
+     ]
+    },
+    {
+     "piece": "tarte",
+     "accept": [
+      "tart[e]"
+     ]
+    },
+    {
+     "piece": "aux",
+     "accept": [
+      "au[x]"
+     ]
+    },
+    {
+     "piece": "pommes",
+     "accept": [
+      "pomm[es]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Mon fils a six ans et il est très curieux.",
+   "pieces": [
+    {
+     "piece": "Mon",
+     "accept": [
+      "Mon"
+     ]
+    },
+    {
+     "piece": "fils",
+     "accept": [
+      "fi[l]s",
+      "fi[l]s‿"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "six",
+     "accept": [
+      "six‿"
+     ]
+    },
+    {
+     "piece": "ans",
+     "accept": [
+      "an[s]"
+     ]
+    },
+    {
+     "piece": "et",
+     "accept": [
+      "e[t]"
+     ]
+    },
+    {
+     "piece": "il",
+     "accept": [
+      "il"
+     ]
+    },
+    {
+     "piece": "est",
+     "accept": [
+      "e[st]"
+     ]
+    },
+    {
+     "piece": "très",
+     "accept": [
+      "trè[s]"
+     ]
+    },
+    {
+     "piece": "curieux",
+     "accept": [
+      "curieu[x]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Pour moi, les héros de cette histoire sont les femmes du village.",
+   "pieces": [
+    {
+     "piece": "Pour",
+     "accept": [
+      "Pour"
+     ]
+    },
+    {
+     "piece": "moi",
+     "accept": [
+      "moi"
+     ]
+    },
+    {
+     "piece": "les",
+     "accept": [
+      "le[s]"
+     ]
+    },
+    {
+     "piece": "héros",
+     "accept": [
+      "[h]éro[s]"
+     ]
+    },
+    {
+     "piece": "de",
+     "accept": [
+      "de",
+      "d[e]"
+     ]
+    },
+    {
+     "piece": "cette",
+     "accept": [
+      "cett[e]"
+     ]
+    },
+    {
+     "piece": "histoire",
+     "accept": [
+      "[h]istoir[e]"
+     ]
+    },
+    {
+     "piece": "sont",
+     "accept": [
+      "son[t]"
+     ]
+    },
+    {
+     "piece": "les",
+     "accept": [
+      "le[s]"
+     ]
+    },
+    {
+     "piece": "femmes",
+     "accept": [
+      "femm[es]"
+     ]
+    },
+    {
+     "piece": "du",
+     "accept": [
+      "du"
+     ]
+    },
+    {
+     "piece": "village",
+     "accept": [
+      "villag[e]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Il fait froid en hiver, mais j'adore la neige.",
+   "pieces": [
+    {
+     "piece": "Il",
+     "accept": [
+      "Il"
+     ]
+    },
+    {
+     "piece": "fait",
+     "accept": [
+      "fai[t]"
+     ]
+    },
+    {
+     "piece": "froid",
+     "accept": [
+      "froi[d]"
+     ]
+    },
+    {
+     "piece": "en",
+     "accept": [
+      "en‿"
+     ]
+    },
+    {
+     "piece": "hiver",
+     "accept": [
+      "[h]iver"
+     ]
+    },
+    {
+     "piece": "mais",
+     "accept": [
+      "mai[s]"
+     ]
+    },
+    {
+     "piece": "j'adore",
+     "accept": [
+      "j'ador[e]"
+     ]
+    },
+    {
+     "piece": "la",
+     "accept": [
+      "la"
+     ]
+    },
+    {
+     "piece": "neige",
+     "accept": [
+      "neig[e]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Quand il pleut, les gens restent à la maison.",
+   "pieces": [
+    {
+     "piece": "Quand",
+     "accept": [
+      "Quand‿"
+     ]
+    },
+    {
+     "piece": "il",
+     "accept": [
+      "il"
+     ]
+    },
+    {
+     "piece": "pleut",
+     "accept": [
+      "pleu[t]"
+     ]
+    },
+    {
+     "piece": "les",
+     "accept": [
+      "le[s]"
+     ]
+    },
+    {
+     "piece": "gens",
+     "accept": [
+      "gen[s]"
+     ]
+    },
+    {
+     "piece": "restent",
+     "accept": [
+      "rest[ent]",
+      "rest[en]t‿"
+     ]
+    },
+    {
+     "piece": "à",
+     "accept": [
+      "à"
+     ]
+    },
+    {
+     "piece": "la",
+     "accept": [
+      "la"
+     ]
+    },
+    {
+     "piece": "maison",
+     "accept": [
+      "maison"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Vous êtes d'où ?",
+   "pieces": [
+    {
+     "piece": "Vous",
+     "accept": [
+      "Vous‿"
+     ]
+    },
+    {
+     "piece": "êtes",
+     "accept": [
+      "êt[es]"
+     ]
+    },
+    {
+     "piece": "d'où",
+     "accept": [
+      "d'où"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Je suis content de te voir !",
+   "pieces": [
+    {
+     "piece": "Je",
+     "accept": [
+      "Je",
+      "J[e]"
+     ]
+    },
+    {
+     "piece": "suis",
+     "accept": [
+      "sui[s]"
+     ]
+    },
+    {
+     "piece": "content",
+     "accept": [
+      "conten[t]"
+     ]
+    },
+    {
+     "piece": "de",
+     "accept": [
+      "de",
+      "d[e]"
+     ]
+    },
+    {
+     "piece": "te",
+     "accept": [
+      "te",
+      "t[e]"
+     ]
+    },
+    {
+     "piece": "voir",
+     "accept": [
+      "voir"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Il y a vingt étudiants dans ma classe.",
+   "pieces": [
+    {
+     "piece": "Il",
+     "accept": [
+      "Il"
+     ]
+    },
+    {
+     "piece": "y",
+     "accept": [
+      "y"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "vingt",
+     "accept": [
+      "vin[g]t‿"
+     ]
+    },
+    {
+     "piece": "étudiants",
+     "accept": [
+      "étudian[ts]"
+     ]
+    },
+    {
+     "piece": "dans",
+     "accept": [
+      "dan[s]"
+     ]
+    },
+    {
+     "piece": "ma",
+     "accept": [
+      "ma"
+     ]
+    },
+    {
+     "piece": "classe",
+     "accept": [
+      "class[e]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "On s'est vus le vingt-deux août.",
+   "pieces": [
+    {
+     "piece": "On",
+     "accept": [
+      "On"
+     ]
+    },
+    {
+     "piece": "s'est",
+     "accept": [
+      "s'e[st]"
+     ]
+    },
+    {
+     "piece": "vus",
+     "accept": [
+      "vu[s]"
+     ]
+    },
+    {
+     "piece": "le",
+     "accept": [
+      "le",
+      "l[e]"
+     ]
+    },
+    {
+     "piece": "vingt-deux",
+     "accept": [
+      "vin[g]t-deu[x]",
+      "vin[g]t-deux‿"
+     ]
+    },
+    {
+     "piece": "août",
+     "accept": [
+      "[a]oût",
+      "[a]oû[t]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Mon petit ami a un chien très gentil.",
+   "pieces": [
+    {
+     "piece": "Mon",
+     "accept": [
+      "Mon"
+     ]
+    },
+    {
+     "piece": "petit",
+     "accept": [
+      "petit‿",
+      "p[e]tit‿"
+     ]
+    },
+    {
+     "piece": "ami",
+     "accept": [
+      "ami"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "un",
+     "accept": [
+      "un"
+     ]
+    },
+    {
+     "piece": "chien",
+     "accept": [
+      "chien"
+     ]
+    },
+    {
+     "piece": "très",
+     "accept": [
+      "trè[s]"
+     ]
+    },
+    {
+     "piece": "gentil",
+     "accept": [
+      "genti[l]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Elles ont une grande maison près de la mer.",
+   "pieces": [
+    {
+     "piece": "Elles",
+     "accept": [
+      "Ell[e]s‿"
+     ]
+    },
+    {
+     "piece": "ont",
+     "accept": [
+      "on[t]",
+      "ont‿"
+     ]
+    },
+    {
+     "piece": "une",
+     "accept": [
+      "un[e]"
+     ]
+    },
+    {
+     "piece": "grande",
+     "accept": [
+      "grand[e]"
+     ]
+    },
+    {
+     "piece": "maison",
+     "accept": [
+      "maison"
+     ]
+    },
+    {
+     "piece": "près",
+     "accept": [
+      "prè[s]"
+     ]
+    },
+    {
+     "piece": "de",
+     "accept": [
+      "de",
+      "d[e]"
+     ]
+    },
+    {
+     "piece": "la",
+     "accept": [
+      "la"
+     ]
+    },
+    {
+     "piece": "mer",
+     "accept": [
+      "mer"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Je voudrais un œuf et deux œufs, s'il vous plaît.",
+   "pieces": [
+    {
+     "piece": "Je",
+     "accept": [
+      "Je",
+      "J[e]"
+     ]
+    },
+    {
+     "piece": "voudrais",
+     "accept": [
+      "voudrai[s]",
+      "voudrais‿"
+     ]
+    },
+    {
+     "piece": "un",
+     "accept": [
+      "un‿"
+     ]
+    },
+    {
+     "piece": "œuf",
+     "accept": [
+      "œuf"
+     ]
+    },
+    {
+     "piece": "et",
+     "accept": [
+      "e[t]"
+     ]
+    },
+    {
+     "piece": "deux",
+     "accept": [
+      "deux‿"
+     ]
+    },
+    {
+     "piece": "œufs",
+     "accept": [
+      "œu[fs]"
+     ]
+    },
+    {
+     "piece": "s'il",
+     "accept": [
+      "s'il"
+     ]
+    },
+    {
+     "piece": "vous",
+     "accept": [
+      "vou[s]"
+     ]
+    },
+    {
+     "piece": "plaît",
+     "accept": [
+      "plaî[t]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Ils parlent trop vite, je ne comprends rien.",
+   "pieces": [
+    {
+     "piece": "Ils",
+     "accept": [
+      "Il[s]"
+     ]
+    },
+    {
+     "piece": "parlent",
+     "accept": [
+      "parl[ent]"
+     ]
+    },
+    {
+     "piece": "trop",
+     "accept": [
+      "tro[p]"
+     ]
+    },
+    {
+     "piece": "vite",
+     "accept": [
+      "vit[e]"
+     ]
+    },
+    {
+     "piece": "je",
+     "accept": [
+      "je",
+      "j[e]"
+     ]
+    },
+    {
+     "piece": "ne",
+     "accept": [
+      "ne",
+      "n[e]"
+     ]
+    },
+    {
+     "piece": "comprends",
+     "accept": [
+      "compren[ds]"
+     ]
+    },
+    {
+     "piece": "rien",
+     "accept": [
+      "rien"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "C'est tout à fait ça !",
+   "pieces": [
+    {
+     "piece": "C'est",
+     "accept": [
+      "C'e[st]"
+     ]
+    },
+    {
+     "piece": "tout",
+     "accept": [
+      "tout‿"
+     ]
+    },
+    {
+     "piece": "à",
+     "accept": [
+      "à"
+     ]
+    },
+    {
+     "piece": "fait",
+     "accept": [
+      "fai[t]"
+     ]
+    },
+    {
+     "piece": "ça",
+     "accept": [
+      "ça"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Comment allez-vous aujourd'hui ?",
+   "pieces": [
+    {
+     "piece": "Comment",
+     "accept": [
+      "Comment‿"
+     ]
+    },
+    {
+     "piece": "allez-vous",
+     "accept": [
+      "alle[z]-vou[s]"
+     ]
+    },
+    {
+     "piece": "aujourd'hui",
+     "accept": [
+      "aujourd'[h]ui"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Elle a acheté des ours en peluche pour ses enfants.",
+   "pieces": [
+    {
+     "piece": "Elle",
+     "accept": [
+      "Ell[e]",
+      "Ell[e]‿"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "acheté",
+     "accept": [
+      "acheté",
+      "ach[e]té"
+     ]
+    },
+    {
+     "piece": "des",
+     "accept": [
+      "des‿"
+     ]
+    },
+    {
+     "piece": "ours",
+     "accept": [
+      "ours",
+      "ours‿"
+     ]
+    },
+    {
+     "piece": "en",
+     "accept": [
+      "en"
+     ]
+    },
+    {
+     "piece": "peluche",
+     "accept": [
+      "peluch[e]",
+      "p[e]luch[e]"
+     ]
+    },
+    {
+     "piece": "pour",
+     "accept": [
+      "pour"
+     ]
+    },
+    {
+     "piece": "ses",
+     "accept": [
+      "ses‿"
+     ]
+    },
+    {
+     "piece": "enfants",
+     "accept": [
+      "enfan[ts]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Le bus passe à sept heures et demie.",
+   "pieces": [
+    {
+     "piece": "Le",
+     "accept": [
+      "Le",
+      "L[e]"
+     ]
+    },
+    {
+     "piece": "bus",
+     "accept": [
+      "bus"
+     ]
+    },
+    {
+     "piece": "passe",
+     "accept": [
+      "pass[e]"
+     ]
+    },
+    {
+     "piece": "à",
+     "accept": [
+      "à"
+     ]
+    },
+    {
+     "piece": "sept",
+     "accept": [
+      "se[p]t",
+      "se[p]t‿"
+     ]
+    },
+    {
+     "piece": "heures",
+     "accept": [
+      "[h]eur[es]"
+     ]
+    },
+    {
+     "piece": "et",
+     "accept": [
+      "e[t]"
+     ]
+    },
+    {
+     "piece": "demie",
+     "accept": [
+      "demi[e]",
+      "d[e]mi[e]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Les poules du couvent couvent leurs œufs.",
+   "pieces": [
+    {
+     "piece": "Les",
+     "accept": [
+      "Le[s]"
+     ]
+    },
+    {
+     "piece": "poules",
+     "accept": [
+      "poul[es]"
+     ]
+    },
+    {
+     "piece": "du",
+     "accept": [
+      "du"
+     ]
+    },
+    {
+     "piece": "couvent",
+     "accept": [
+      "couven[t]"
+     ]
+    },
+    {
+     "piece": "couvent",
+     "accept": [
+      "couv[ent]"
+     ]
+    },
+    {
+     "piece": "leurs",
+     "accept": [
+      "leurs‿"
+     ]
+    },
+    {
+     "piece": "œufs",
+     "accept": [
+      "œu[fs]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Il n'y a plus de pain, alors j'ai pris des croissants en plus.",
+   "pieces": [
+    {
+     "piece": "Il",
+     "accept": [
+      "Il"
+     ]
+    },
+    {
+     "piece": "n'y",
+     "accept": [
+      "n'y"
+     ]
+    },
+    {
+     "piece": "a",
+     "accept": [
+      "a"
+     ]
+    },
+    {
+     "piece": "plus",
+     "accept": [
+      "plu[s]"
+     ]
+    },
+    {
+     "piece": "de",
+     "accept": [
+      "de",
+      "d[e]"
+     ]
+    },
+    {
+     "piece": "pain",
+     "accept": [
+      "pain"
+     ]
+    },
+    {
+     "piece": "alors",
+     "accept": [
+      "alor[s]"
+     ]
+    },
+    {
+     "piece": "j'ai",
+     "accept": [
+      "j'ai"
+     ]
+    },
+    {
+     "piece": "pris",
+     "accept": [
+      "pri[s]"
+     ]
+    },
+    {
+     "piece": "des",
+     "accept": [
+      "de[s]"
+     ]
+    },
+    {
+     "piece": "croissants",
+     "accept": [
+      "croissan[ts]",
+      "croissan[t]s‿"
+     ]
+    },
+    {
+     "piece": "en",
+     "accept": [
+      "en"
+     ]
+    },
+    {
+     "piece": "plus",
+     "accept": [
+      "plus"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Mais oui, c'est évident !",
+   "pieces": [
+    {
+     "piece": "Mais",
+     "accept": [
+      "Mai[s]",
+      "Mais‿"
+     ]
+    },
+    {
+     "piece": "oui",
+     "accept": [
+      "oui"
+     ]
+    },
+    {
+     "piece": "c'est",
+     "accept": [
+      "c'e[st]",
+      "c'e[s]t‿"
+     ]
+    },
+    {
+     "piece": "évident",
+     "accept": [
+      "éviden[t]"
+     ]
+    }
+   ]
+  },
+  {
+   "text": "Nous avons une amie anglaise.",
+   "pieces": [
+    {
+     "piece": "Nous",
+     "accept": [
+      "Nous‿"
+     ]
+    },
+    {
+     "piece": "avons",
+     "accept": [
+      "avon[s]",
+      "avons‿"
+     ]
+    },
+    {
+     "piece": "une",
+     "accept": [
+      "un[e]",
+      "un[e]‿"
+     ]
+    },
+    {
+     "piece": "amie",
+     "accept": [
+      "ami[e]"
+     ]
+    },
+    {
+     "piece": "anglaise",
+     "accept": [
+      "anglais[e]"
+     ]
+    }
+   ]
+  }
+ ]
+}
