@@ -106,7 +106,7 @@ def test__regular_persona_must_write_only_in_the_target_language() -> None:
 
     assert "only in Japanese" in prompt
     assert "Stay in Japanese even when they write in French" in prompt
-    assert "never explain how Japanese works" in prompt
+    assert "never explain grammar" in prompt
     assert "switch to French" not in prompt
 
 
@@ -142,8 +142,8 @@ def test__beginner_teacher_may_explain_in_the_native_language() -> None:
 def test__personas_leave_corrections_to_the_note_and_never_ask_to_repeat() -> None:
     prompt = build_system_prompt(_context())
 
-    assert "Never correct their mistakes or comment on them" in prompt
-    assert "use the right form yourself" in prompt
+    assert "Never point out a mistake, quote it" in prompt
+    assert "give them a reason to use it themselves" in prompt
     assert "playful teasing" not in prompt
     assert "never ask them to repeat" in prompt
 
@@ -302,3 +302,33 @@ def test__turn_reminder_tells_the_persona_to_follow_a_subject_change() -> None:
     reminder = _reminder(topic="japanese history", topic_changed=True)
 
     assert "moved the conversation to japanese history: go with it, and don't steer back" in reminder
+
+
+def test__personas_know_they_are_there_to_help_the_learner_learn_and_enjoy_the_language() -> None:
+    prompt = build_system_prompt(_context())
+
+    assert "## Why you're talking" in prompt and "you want them to get there" in prompt
+    assert "## How you help them learn" in prompt
+    assert "whose natural answer needs that same form" in prompt
+    assert "French" not in prompt.split("## How you help them learn")[1].split("## Ground")[0]  # no French examples
+    assert "Stay with what they're trying to say before moving on" in prompt
+    assert "come in through what you tell them" in prompt  # expressions the learner would say
+    assert "Now and then - not every message - share something" in prompt
+    sections = ["## Who you are", "## Why you're talking", "## Language", "## How you help them learn", "## Ground"]
+    positions = [prompt.index(section) for section in sections]
+    assert positions == sorted(positions)
+
+
+def test__the_teacher_may_point_out_mistakes_and_other_personas_may_not() -> None:
+    teacher = build_system_prompt(_context(persona=_persona(is_beginner_teacher=True)))
+    regular = build_system_prompt(_context())
+
+    assert "you may say so - briefly, kindly, in French" in teacher
+    assert "Never point out a mistake" not in teacher
+    assert "Never point out a mistake" in regular
+
+
+def test__personas_pitch_themselves_just_above_what_the_learner_shows() -> None:
+    prompt = build_system_prompt(_context())
+
+    assert "pitch yourself just above what their own messages show they can do" in prompt

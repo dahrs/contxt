@@ -20,7 +20,12 @@ every model call (no API key).
   thread back up gives it a new brief (topic, target items) and a fresh model session that starts from
   the thread's latest messages, so sessions stay small.
 - **Immersion rules** (`app/conversation/prompt.py`): regular personas write only in the target language,
-  at the learner's CEFR level, and never translate or explain grammar. Every reply also goes through a
+  at the learner's CEFR level (pitched just above what the learner's own messages show), and never
+  translate or explain grammar. The prompt also says why they're talking: the learner should understand,
+  come away able to say a little more, and enjoy the language. And it says how a native friend helps them
+  learn: echo what they meant correctly, ask questions whose answer needs the form they got wrong, stay
+  with what they're trying to say, set up moments for the phrases the learner needs, and share
+  expressions and culture. Every reply also goes through a
   quick review pass (`conversation/review.py`) that rewrites anything that slips into another language or
   reads like a lesson. The beginner-teacher may switch to the learner's language to explain. Personas
   never ask the learner to repeat themselves (they can reread the thread); they ask what they meant.
@@ -146,6 +151,8 @@ Personas and skill items are generated on demand. These scripts only pre-fill th
 `app/readings/rules/` (`<native>-<target>-<key>.txt`, e.g. the English->French liaison rules, 96% of
 words right on a hand-checked set). To measure reading help for any pair against a hand-checked answer
 key, or compare models and instructions, see `eval/reading_help/README.md` (manual only, never run by the app).
+To compare how well two versions of the persona prompts teach, see `eval/persona_pedagogy/README.md` (also
+manual only).
 `scripts/generate_avatars.py <target_lang>` makes missing persona avatars (`--persona-id`, `--kind`,
 `--redo`, `--limit`; each is a paid Gemini call).
 Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.

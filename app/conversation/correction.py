@@ -46,14 +46,16 @@ def _correction_prompt(user: User, level: str) -> str:
         f"fluent {target} speaker. You're not part of the conversation: you may add one tiny note under the "
         "learner's latest message, and only when it's worth it. Pick one kind:\n"
         f"What counts as a mistake for this learner: {STRICTNESS_LEVELS[user.strictness].rule}\n"
-        "- none: the message has no mistake - the usual case.\n"
+        "- none: the message has no mistake - the usual case. Only count what you're sure a native speaker would "
+        "change; if it's acceptable, even if not how you'd put it, it's none (or better).\n"
         f"- fix: there's a mistake, or part of it is written in {native} or another language instead of {target}.\n"
         "- better: nothing's wrong, but a native speaker would clearly say it in an easier or more natural way.\n"
         "- praise: no mistake, and the message correctly uses something an earlier note showed them, or gets right "
         "one of the mistakes they've been making - they've just applied it.\n"
         "For fix and better, `corrected` is their message (or just the sentence concerned, if it's long) as a "
         f"native speaker would text it in {target}: keep their meaning, their words and their tone as far as "
-        "possible, and make it entirely correct. If they may not be able to read the script yet at their level, "
+        "possible, and make it entirely correct - and it must make exactly the change your explanation "
+        "describes, never contradict it. If they may not be able to read the script yet at their level, "
         "add the reading in brackets after it.\n"
         f"`explanation` is in {native}, one short line (under 20 words), about one single point - the most useful "
         "one for them right now - never a list: the rule, how natives actually say it, or where the form comes "
@@ -115,13 +117,25 @@ def check_message(
         if entry.label.strip()
     ]
     right_ids = [mistake_id for mistake_id in verdict.right_ids if mistake_id in tracked_ids]
-    return MessageCheck(correction=_note(verdict, message), mistakes=found, right_ids=right_ids)
+    return MessageCheck(
+        correction=_note(verdict, message, strict=user.strictness == "strict"), mistakes=found, right_ids=right_ids
+    )
 
 
-def _note(verdict: _Verdict, message: str) -> Correction:
+def _same_text(a: str, b: str, *, strict: bool) -> bool:
+    """Equal but for case and spacing - and punctuation, unless strict: a "correction" that changes
+    nothing that counts."""
+
+    def kept(text: str) -> str:
+        return "".join(char for char in text.casefold() if char.isalnum() or (strict and not char.isspace()))
+
+    return kept(a) == kept(b)
+
+
+def _note(verdict: _Verdict, message: str, *, strict: bool) -> Correction:
     corrected = verdict.corrected.strip()
     explanation = " ".join(verdict.explanation.split())[:_MAX_EXPLANATION_LENGTH]
-    if verdict.kind in ("fix", "better") and (not corrected or corrected == message.strip()):
+    if verdict.kind in ("fix", "better") and (not corrected or _same_text(corrected, message, strict=strict)):
         return Correction(kind="none")  # nothing to show
     if verdict.kind == "praise" and not explanation:
         return Correction(kind="none")

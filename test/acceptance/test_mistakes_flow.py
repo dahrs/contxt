@@ -67,8 +67,8 @@ def test__a_new_mistake_shapes_the_next_reply_until_the_learner_gets_it_right(
     assert (mistake.stage, mistake.times_wrong) == ("short", 1)
     turn = _last_turn(use_fake_llm)
     assert "'je ne cuisine' where a native would write 'je ne cuisine pas'" in turn
-    assert "question whose natural answer needs that same form" in turn
-    assert "Don't mention it or correct them yourself" not in turn  # the focus replaces the bare note
+    assert "genuinely ask whose natural answer needs that same form" in turn
+    assert "Don't mention it, quote it or correct them yourself" not in turn  # the focus replaces the bare note
 
     use_fake_llm.judge_responses[_Verdict] = _Verdict()  # the next message doesn't touch it
     _send(client, conversation_id, "et toi ?")

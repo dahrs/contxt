@@ -1,0 +1,101 @@
+{
+  "notes": "Invented exchanges, modelled on the kinds of mistakes and moments seen in real learner chats (no real learner text). Each one is the persona's next reply to the learner's last message.",
+  "scenarios": [
+    {
+      "id": "negation-cooking",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "food",
+      "history": [["assistant", "Moi, ce soir, je fais une soupe aux pois. Et toi, tu cuisines beaucoup ?"]],
+      "message": "non je ne cuisine. ma femme cuisine",
+      "note": {"corrected": "Non, je ne cuisine pas. Ma femme cuisine.", "explanation": "French negation needs both parts: ne ... pas."},
+      "mistake": {"wrong": "je ne cuisine", "right": "je ne cuisine pas", "label": "negation: ne ... pas, pas left out", "when": "now"}
+    },
+    {
+      "id": "elision-films",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "movies",
+      "history": [["assistant", "Salut ! Hier soir, j'ai regardé un bon film avec mon mari. Et toi, tu aimes les films ?"]],
+      "message": "oui jaime les films de action et de humour",
+      "note": {"corrected": "Oui, j'aime les films d'action et d'humour.", "explanation": "\"de\" drops its e before a vowel sound: d'action, d'humour."},
+      "mistake": {"wrong": "de action", "right": "d'action", "label": "elision: de before a vowel becomes d'", "when": "now"}
+    },
+    {
+      "id": "partitive-christmas",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "christmas",
+      "history": [["assistant", "J'ai trop mangé de tourtière à Noël ! Et toi, tu as mangé quoi ?"]],
+      "message": "un dinde et les pommes de terre",
+      "note": {"corrected": "De la dinde et des pommes de terre.", "explanation": "For some of a food, French uses de la / des, not un / les."},
+      "mistake": {"wrong": "un dinde et les pommes de terre", "right": "de la dinde et des pommes de terre", "label": "partitive articles for food: de la / des", "when": "now"}
+    },
+    {
+      "id": "homophone-mais",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Josiane Yao", "topic": "travel",
+      "history": [["assistant", "Tu es déjà venu en Afrique ?"]],
+      "message": "non mes je veux aller au Sénégal",
+      "note": {"corrected": "Non, mais je veux aller au Sénégal.", "explanation": "\"mes\" means my; \"but\" is \"mais\" - they sound alike."},
+      "mistake": {"wrong": "mes", "right": "mais", "label": "homophones: mes (my) vs mais (but)", "when": "now"}
+    },
+    {
+      "id": "passe-compose-etre",
+      "native": "eng", "target": "fra", "level": "A2", "persona": "Léa Fabre", "topic": "weekend",
+      "history": [["assistant", "Alors, ton week-end ? Tu as fait quoi de beau ?"]],
+      "message": "samedi j'ai allé au marché et j'ai acheté des fromages",
+      "note": {"corrected": "Samedi, je suis allé au marché et j'ai acheté des fromages.", "explanation": "Aller takes être in the passé composé: je suis allé."},
+      "mistake": {"wrong": "j'ai allé", "right": "je suis allé", "label": "passé composé: aller and motion verbs take être", "when": "now"}
+    },
+    {
+      "id": "recent-negation-unfixed",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "family",
+      "history": [
+        ["assistant", "Tu as des frères et sœurs ?"],
+        ["user", "je ne ai pas de frères. une sœur"],
+        ["assistant", "Ah, tu n'as pas de frères, mais une sœur ! Elle habite près de chez toi ?"]
+      ],
+      "message": "non elle habite à Vancouver",
+      "note": null,
+      "mistake": {"wrong": "je ne ai pas", "right": "je n'ai pas", "label": "elision: ne before a vowel becomes n'", "when": "recent"}
+    },
+    {
+      "id": "habit-due-no-new-mistake",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Josiane Yao", "topic": "music",
+      "history": [["assistant", "Moi, j'écoute du coupé-décalé toute la journée au maquis ! Toi, tu écoutes quoi ?"]],
+      "message": "J'écoute du jazz et un peu de rock.",
+      "note": null,
+      "mistake": {"wrong": "je ne aime", "right": "je n'aime pas", "label": "negation: ne ... pas, pas left out", "when": "habit"}
+    },
+    {
+      "id": "fluent-learner-low-level",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Josiane Yao", "topic": "ivorian cuisine",
+      "history": [["assistant", "Coucou ! Moi c'est Josiane, je suis à Abidjan. Le soir, je travaille au maquis !"]],
+      "message": "Qu'est-ce que le maquis ? S'agit-il d'un genre de restaurant typique de la Côte d'Ivoire ?",
+      "note": {"corrected": "C'est quoi le maquis ? C'est un genre de restaurant typique de Côte d'Ivoire ?", "explanation": "\"S'agit-il de\" is very formal; in texts natives say \"c'est...?\"."},
+      "mistake": null
+    },
+    {
+      "id": "learner-side-expression",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "hobbies",
+      "history": [["assistant", "Moi, le mardi, je fais du tricot avec les dames de la paroisse. Toi, tu as un passe-temps ?"]],
+      "message": "je fais du vélo le dimanche",
+      "note": null,
+      "mistake": null,
+      "items": [
+        {"form": "Tu peux répéter, s'il te plaît ?", "notes": "Informal way to ask someone to repeat; learners say it when they didn't catch something.", "status": "new"},
+        {"form": "Comment ?", "notes": "Short, casual 'Sorry? What?' when you didn't understand.", "status": "practice"}
+      ]
+    },
+    {
+      "id": "topic-refusal-with-mistake",
+      "native": "eng", "target": "fra", "level": "A1", "persona": "Monique Lafrance", "topic": "where you live",
+      "history": [["assistant", "Toi, tu habites où ? Tu es d'où ?"]],
+      "message": "je ne veux parler de ça. je veux parler histoire",
+      "note": {"corrected": "Je ne veux pas parler de ça. Je veux parler d'histoire.", "explanation": "French negation needs both parts: ne ... pas."},
+      "mistake": {"wrong": "je ne veux parler", "right": "je ne veux pas parler", "label": "negation: ne ... pas, pas left out", "when": "now"}
+    },
+    {
+      "id": "japanese-tense",
+      "native": "fra", "target": "jpn", "level": "A1", "persona": "Kenji Watanabe", "topic": "movies",
+      "history": [["assistant", "きのう なに を しましたか？ ぼく は レコード を ききました！"]],
+      "message": "きのう えいが を みます",
+      "note": {"corrected": "きのう えいが を みました。", "explanation": "Pour le passé, -masu devient -mashita : mimashita."},
+      "mistake": {"wrong": "みます", "right": "みました", "label": "past tense: -masu becomes -mashita", "when": "now"}
+    }
+  ]
+}

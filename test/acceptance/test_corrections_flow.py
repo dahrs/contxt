@@ -48,7 +48,7 @@ def test__a_mistake_gets_a_short_note_and_the_persona_hears_the_better_phrasing(
     assert "English" in system and "French" in system
     assert "je suis allé au marché" in check
     turn = use_fake_llm.generate_calls[-1][2]
-    assert "Je suis allée au marché." in turn and "Don't mention it or correct them yourself" in turn
+    assert "Je suis allée au marché." in turn and "Don't mention it, quote it or correct them yourself" in turn
 
 
 def test__a_message_that_reads_fine_gets_no_note(client: TestClient, use_fake_llm: FakeLLMClient) -> None:

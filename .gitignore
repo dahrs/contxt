@@ -225,3 +225,6 @@ __marimo__/
 
 # Reading-help evaluation runs (eval/reading_help/README.md)
 /eval/reading_help/results/
+
+# Persona-pedagogy evaluation runs (eval/persona_pedagogy/README.md)
+/eval/persona_pedagogy/results/
