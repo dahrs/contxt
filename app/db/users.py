@@ -16,7 +16,7 @@ _DEFAULT_INTERESTS: dict[str, float] = {"travel": 1.0, "food": 1.0, "movies": 1.
 # A user row joined with one of their language pairs: the one they're on, or a given one.
 _USER_AS_LEARNER = (
     "SELECT u.*, l.native_lang AS learning_native, l.target_lang AS learning_target, l.proficiency, "
-    "l.reading_help FROM users u JOIN user_pairs l ON l.user_id = u.id"
+    "l.reading_help, l.strictness FROM users u JOIN user_pairs l ON l.user_id = u.id"
 )
 _CURRENT_PAIR = " AND l.native_lang = u.native_lang AND l.target_lang = u.target_lang"
 
@@ -33,6 +33,7 @@ def _row_to_user(row: sqlite3.Row) -> User:
         email=row["email"],
         last_proactive_sent_at=row["last_proactive_sent_at"],
         reading_help=row["reading_help"],
+        strictness=row["strictness"],
         reminder_enabled=bool(row["reminder_enabled"]),
         reminder_time=row["reminder_time"],
         timezone=row["timezone"] or settings.resolved_default_timezone,
@@ -106,6 +107,7 @@ def list_user_pairs(user_id: int) -> list[UserPair]:
             target_lang=row["target_lang"],
             proficiency=row["proficiency"],
             reading_help=row["reading_help"],
+            strictness=row["strictness"],
             added_at=row["added_at"],
         )
         for row in rows
@@ -162,7 +164,8 @@ def set_last_proactive_sent_at(user_id: int, timestamp: str) -> None:
 
 
 def update_user_settings(user_id: int, changes: UserSettings, *, skip_reminder_on: str | None = None) -> None:
-    """Saves what the learner can change in Settings - the reading help and level for the pair they're on.
+    """Saves what the learner can change in Settings - the reading help, level and strictness for the
+    pair they're on.
     `skip_reminder_on` (a local date) marks that day's reminder as done, so a reminder time moved to
     earlier today doesn't fire straight away."""
     with get_connection() as conn:
@@ -180,10 +183,10 @@ def update_user_settings(user_id: int, changes: UserSettings, *, skip_reminder_o
             ),
         )
         conn.execute(
-            "UPDATE user_pairs SET reading_help = ?, proficiency = ? "
+            "UPDATE user_pairs SET reading_help = ?, proficiency = ?, strictness = ? "
             "WHERE user_id = ? AND (native_lang, target_lang) = "
             "(SELECT native_lang, target_lang FROM users WHERE id = ?)",
-            (changes.reading_help, changes.proficiency, user_id, user_id),
+            (changes.reading_help, changes.proficiency, changes.strictness, user_id, user_id),
         )
 
 

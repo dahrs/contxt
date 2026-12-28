@@ -142,7 +142,8 @@ def test__beginner_teacher_may_explain_in_the_native_language() -> None:
 def test__personas_leave_corrections_to_the_note_and_never_ask_to_repeat() -> None:
     prompt = build_system_prompt(_context())
 
-    assert "Don't correct their mistakes" in prompt
+    assert "Never correct their mistakes or comment on them" in prompt
+    assert "use the right form yourself" in prompt
     assert "playful teasing" not in prompt
     assert "never ask them to repeat" in prompt
 

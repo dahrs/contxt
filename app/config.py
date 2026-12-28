@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     max_due_items_per_session: int = 3
     max_chronic_items_shown: int = 3
     max_engagement_topics_shown: int = 2
+    # Learner mistakes (app/conversation/mistakes.py). A new mistake is worked on in the replies to the next
+    # few learner messages, until they get it right; a recurring one is worked on at most once every few
+    # learner messages, and counts as learned once FSRS expects it to stay right for this many days.
+    mistake_short_term_messages: int = 3
+    mistake_long_term_every: int = 4
+    mistake_learned_stability_days: float = 21.0
+    max_tracked_mistakes: int = 12
+    max_habitual_mistakes_shown: int = 3
     relationship_summary_max_words: int = 120
     proactive_min_gap_hours: int = 20
     milestone_unlock_threshold: float = 0.7

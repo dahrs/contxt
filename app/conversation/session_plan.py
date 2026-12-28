@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel
 
 from app.config import settings
+from app.conversation.mistakes import habitual_mistakes
 from app.curriculum.availability import ensure_milestone_items
 from app.curriculum.levels import LevelScope, pair_scope
 from app.curriculum.selection import compute_unlocked_milestones, select_frontier_items, select_topic
@@ -13,7 +14,7 @@ from app.db.conversations import get_recent_target_item_ids, get_recent_topics
 from app.db.engagement import get_unsurfaced_engagement_topics, mark_engagement_topics_surfaced
 from app.db.memory import get_chronic_issue_states, get_due_items, get_introduced_item_ids
 from app.db.milestones import list_milestones
-from app.db.models import Milestone, SkillItem, User
+from app.db.models import LearnerMistake, Milestone, SkillItem, User
 from app.db.skills import list_skill_items
 from app.db.users import get_interests
 
@@ -28,6 +29,7 @@ class LearnerState(BaseModel):
     level: str
     chronic_issue_items: list[SkillItem]
     curriculum_complete: bool
+    habitual_mistakes: list[LearnerMistake] = []
 
 
 class SessionBrief(BaseModel):
@@ -95,6 +97,7 @@ def assess_learner(user: User, scope: LevelScope | None = None) -> LearnerState:
         level=level,
         chronic_issue_items=chronic[: settings.max_chronic_items_shown],
         curriculum_complete=bool(progress.milestones) and not in_progress,
+        habitual_mistakes=habitual_mistakes(user),
     )
 
 

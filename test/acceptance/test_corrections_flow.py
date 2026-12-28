@@ -73,14 +73,17 @@ def test__reusing_a_correction_gets_a_word_of_encouragement(client: TestClient, 
     assert "Je suis allée au marché." in second_check  # it knows what the earlier note showed
 
 
-def test__the_teachers_thread_gets_no_separate_note(client: TestClient, use_fake_llm: FakeLLMClient) -> None:
+def test__the_teachers_thread_is_checked_but_gets_no_separate_note(
+    client: TestClient, use_fake_llm: FakeLLMClient
+) -> None:
     conversation_id = _start(client, teacher=True)
     use_fake_llm.judge_responses[_Verdict] = _FIX
 
     thread = _send(client, conversation_id, "je suis allé au marché")
 
-    assert use_fake_llm.judge_calls_for(_Verdict) == []
+    assert len(use_fake_llm.judge_calls_for(_Verdict)) == 1  # its mistakes are tracked like anywhere else
     assert 'class="correction' not in thread
+    assert "showed them a note" not in use_fake_llm.generate_calls[-1][2]
 
 
 def test__a_failed_check_just_leaves_the_message_without_a_note(

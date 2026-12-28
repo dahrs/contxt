@@ -51,3 +51,20 @@ def review(state: UserItemState, rating: MemoryRating) -> UserItemState:
             "due_at": updated_card.due.isoformat(),
         }
     )
+
+
+def new_card() -> tuple[str, str]:
+    """A fresh FSRS card for something other than a skill item (a learner's mistake): (card json, due)."""
+    card = Card()
+    return card.to_json(), card.due.isoformat()
+
+
+def review_card(card_json: str, rating: MemoryRating) -> tuple[str, str]:
+    """Applies one outcome to a card: (updated card json, next due)."""
+    updated, _log = _scheduler.review_card(Card.from_json(card_json), _RATING_BY_NAME[rating], _utc_now())
+    return updated.to_json(), updated.due.isoformat()
+
+
+def stability_days(card_json: str) -> float:
+    """How many days the card is expected to stay remembered (0 for a card never reviewed)."""
+    return float(Card.from_json(card_json).stability or 0.0)

@@ -7,6 +7,7 @@ from functools import partial
 from app.background import run_in_background, start_concurrently
 from app.config import settings
 from app.conversation.correction import MAX_EARLIER_NOTES, check_message
+from app.conversation.mistakes import MistakeFocus, choose_focus, record_check, record_focus, tracked_mistakes
 from app.conversation.prompt import (
     OPENING_KICKOFF,
     PromptContext,
@@ -46,7 +47,17 @@ from app.db.conversations import (
 from app.db.engagement import get_engagement_topics
 from app.db.memory import get_introduced_item_ids
 from app.db.milestones import get_milestone
-from app.db.models import Conversation, Correction, Message, Milestone, Persona, Proficiency, SkillItem, User
+from app.db.models import (
+    Conversation,
+    Correction,
+    LearnerMistake,
+    Message,
+    Milestone,
+    Persona,
+    Proficiency,
+    SkillItem,
+    User,
+)
 from app.db.personas import get_persona
 from app.db.skills import get_skill_items
 from app.db.users import get_interests, get_user_for_pair
@@ -318,10 +329,10 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
     # The corrector and the turn assessment are independent model calls: run them side by side.
     wait_for_correction = start_concurrently(
         f"correction-{conversation.id}",
-        partial(_correction_for, llm, user, persona, level, earlier, previous, unanswered[-1].id, text),
+        partial(_correction_for, llm, user, persona, level, conversation, earlier, previous, unanswered[-1].id, text),
     )
     assessment = _assess(llm, user, level, conversation, targets, shown, judged, previous, text)
-    correction = wait_for_correction()
+    correction, focus = wait_for_correction()
     if assessment.shown_item_ids or assessment.outcomes:
         log.info(
             "conversation %d: persona showed %s; learner outcomes %s",
@@ -353,6 +364,7 @@ def _deliver_reply(conversation: Conversation, unanswered: list[Message]) -> Non
         to_practice=[item for item in targets if item.id in shown and item.id not in judged],
         time_since_last_message=gap,
         correction=correction,
+        mistake_focus=focus,
         offer_photo=offer,
         photo_requested=assessment.asks_for_photo,
     )
@@ -394,28 +406,37 @@ def _correction_for(
     user: User,
     persona: Persona,
     level: str,
+    conversation: Conversation,
     earlier: list[Message],
     previous: Message | None,
     message_id: int,
     text: str,
-) -> Correction | None:
+) -> tuple[Correction | None, MistakeFocus | None]:
     """The corrector's note on the learner's latest message(s), recorded on the last one so it shows
-    while the persona is still replying. None in the teacher's thread: correcting is the teacher's job."""
-    if persona.is_beginner_teacher:
-        return None
-    existing = get_message_correction(message_id)
-    if existing is not None:
-        return existing  # a retry: the message was already checked
-    notes = [m.correction for m in earlier if m.correction is not None and m.correction.kind in ("fix", "better")]
-    correction = check_message(
-        llm,
-        user,
-        level,
-        previous_message=previous.text if previous is not None else None,
-        message=text,
-        earlier_notes=notes[-MAX_EARLIER_NOTES:],
-    )
-    set_message_correction(message_id, correction)
-    if correction.kind != "none":
-        log.info("conversation note (%s) on message %d", correction.kind, message_id)
-    return correction
+    while the persona is still replying, and the mistake the reply should work on. The mistakes it
+    finds are recorded too. In the teacher's thread the message is checked but gets no note: correcting
+    is the teacher's job, so the teacher is told the mistake instead."""
+    correction = get_message_correction(message_id)
+    made: list[LearnerMistake] = []
+    if correction is None:  # not a retry: check the message
+        tracked = tracked_mistakes(user, conversation.id)
+        notes = [m.correction for m in earlier if m.correction is not None and m.correction.kind in ("fix", "better")]
+        check = check_message(
+            llm,
+            user,
+            level,
+            previous_message=previous.text if previous is not None else None,
+            message=text,
+            earlier_notes=notes[-MAX_EARLIER_NOTES:],
+            tracked=tracked,
+        )
+        correction = Correction(kind="none") if persona.is_beginner_teacher else check.correction
+        set_message_correction(message_id, correction)
+        if correction.kind != "none":
+            log.info("conversation note (%s) on message %d", correction.kind, message_id)
+        made = record_check(user, message_id, check.mistakes, check.right_ids, tracked)
+    focus = choose_focus(user, conversation.id, message_id, made)
+    record_focus(message_id, focus)
+    if focus is not None:
+        log.info("conversation %d: reply works on mistake %d (%s)", conversation.id, focus.mistake.id, focus.when)
+    return (None if persona.is_beginner_teacher else correction), focus

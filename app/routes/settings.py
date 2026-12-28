@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from starlette.responses import RedirectResponse, Response
 
 from app.auth.dependencies import require_user
+from app.conversation.mistakes import STRICTNESS_LEVELS
 from app.curriculum.levels import PROFICIENCY_LEVELS, parse_proficiency
 from app.db.models import READING_HELP_OFF, ReadingHelpOption, User, UserSettings, timezone_names
 from app.db.users import list_user_pairs, update_user_settings
@@ -39,6 +40,7 @@ def _form_values(user: User, options: list[ReadingHelpOption] | None) -> dict[st
         "timezone": user.timezone,
         "reading_help": shown.key if shown is not None else READING_HELP_OFF,
         "proficiency": user.proficiency,
+        "strictness": user.strictness,
     }
 
 
@@ -64,6 +66,7 @@ def _page(
             "learning": [pair_name(pair.native_lang, pair.target_lang) for pair in list_user_pairs(user.id)],
             "reading_options": options,
             "levels": PROFICIENCY_LEVELS,
+            "strictness_levels": STRICTNESS_LEVELS,
             "timezones": timezone_names(),
         },
         status_code=status_code,
@@ -89,6 +92,7 @@ def settings_submit(
     timezone: str = Form(""),
     reading_help: str = Form(""),
     proficiency: str = Form(""),
+    strictness: str = Form(""),
     user: User = Depends(require_user),
 ) -> Response:
     options = ensure_help_options(user.native_lang, user.target_lang)
@@ -101,6 +105,10 @@ def settings_submit(
     level = parse_proficiency(proficiency) if proficiency else user.proficiency
     if level is None:
         errors.append("Please pick your level.")
+    picky = strictness or user.strictness
+    if picky not in STRICTNESS_LEVELS:
+        errors.append("Please pick how strict corrections should be.")
+        picky = user.strictness
     form: dict[str, object] = {
         "display_name": display_name,
         "email": email,
@@ -109,6 +117,7 @@ def settings_submit(
         "timezone": timezone,
         "reading_help": chosen,
         "proficiency": level or user.proficiency,
+        "strictness": picky,
     }
     try:
         changes = UserSettings.model_validate(form)

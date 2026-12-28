@@ -28,9 +28,20 @@ every model call (no API key).
   the turn assessment, a judge call may add a small note under a learner message: the message as a
   native speaker would write it, plus one short line in the learner's language on a single point
   (mistakes recur, so one thing at a time), or a word of encouragement when they correctly reuse
-  something an earlier note showed them. Personas don't correct; they're only told what the note said,
-  so they can reuse the phrasing and give the learner a reason to use it again. Not in the teacher's
-  thread, where correcting is the teacher's job.
+  something an earlier note showed them, or get right a mistake they used to make. What counts as a
+  mistake is the pair's **strictness**, set in Settings: relaxed (the default - real mistakes only,
+  accents, capitals, punctuation and typos let go), standard (also spelling and accents that change the
+  word) or strict (everything a careful native writer would fix). In the teacher's thread the message is
+  checked the same way but gets no note: correcting is the teacher's job.
+- **Mistakes** (`app/conversation/mistakes.py`): the same corrector call lists every mistake in the
+  message, under a stable English label, and which of the learner's earlier mistakes it gets right. Each
+  kind of mistake is recorded once per pair (shared by all its personas) with an FSRS card. A new one
+  (short-term) shapes the persona's replies to the next few learner messages: use the right form
+  itself and end with a question whose natural answer needs it, until the learner gets it right. Made
+  again, it becomes long-term: when nothing fresher needs working on, a persona works on one that's due,
+  at most once every few learner messages, and it counts as learned once FSRS expects it to stay right
+  for three weeks (one more slip puts it back). Personas never point the mistake out; the teacher may.
+  Every persona's prompt also lists the learner's recurring mistakes.
 - **Curriculum** (`app/curriculum/`): a language-independent sequence of milestones (CEFR A1 to B2). Each
   milestone's skill items are generated per language pair, one milestone at a time, just before the
   learner reaches it. An item is a `target_form` (target language only, what a persona says) plus English
@@ -109,7 +120,8 @@ every model call (no API key).
   back. A loop inside the web app checks every minute; each day's send is claimed in the database first,
   so it goes out once. One missed while the app was down still goes out within 3 hours.
 - **Settings** (`/settings`, `app/routes/settings.py`): display name, email, reminder on/off, time and
-  timezone, the reading help for the current language, and a "send me a test email" button.
+  timezone, the level, correction strictness and reading help for the current language pair, and a "send me
+  a test email" button.
 
 ## Setup
 
@@ -154,6 +166,7 @@ Accounts come from invite-code signup at `/signup`, or `scripts/create_user.py`.
 | `DEFAULT_TIMEZONE` | Learners' timezone until they pick one in Settings (default: the server's) |
 | `LINGDIFF_API_URL` | Optional: real typological comparison data to ground curriculum generation |
 | `IMAGES_ENABLED`, `GEMINI_API_KEY` | Persona avatars and photos (both needed); `GEMINI_IMAGE_MODEL` (default `gemini-nano-banana-3`) |
+| `MISTAKE_SHORT_TERM_MESSAGES`, `MISTAKE_LONG_TERM_EVERY`, `MISTAKE_LEARNED_STABILITY_DAYS` | Mistakes: how many learner messages a new one is worked on (3), learner messages between practising recurring ones (4), FSRS stability that counts as learned (21 days) |
 | `PHOTOS_PER_USER_PER_DAY`, `PHOTO_MIN_MESSAGES_BETWEEN` | Photo limits (default 20 a day; 6 persona messages between photos) |
 
 Every model call runs `claude -p` with **all tools disabled** (`--tools ""`), so a chat message can never

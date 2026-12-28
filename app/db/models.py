@@ -24,6 +24,14 @@ READING_HELP_OFF = "off"
 # How well a learner says they know a language (per pair), or the level a conversation is set to - see
 # app/curriculum/levels.py for what each one means.
 Proficiency = Literal["complete_beginner", "beginner", "intermediate", "upper_intermediate", "advanced"]
+# How picky the corrector is for a pair (see app/conversation/mistakes.py): which slips count as mistakes,
+# both for its notes and for the mistakes the personas work on.
+Strictness = Literal["relaxed", "standard", "strict"]
+DEFAULT_STRICTNESS: Strictness = "relaxed"
+# A learner's recurring mistake: 'short' - seen once, worked on in the next few messages; 'long' - seen
+# again, worked on now and then until FSRS says it's learned; 'learned' - until it comes back.
+MistakeStage = Literal["short", "long", "learned"]
+MistakeOutcome = Literal["wrong", "right"]
 
 
 class User(BaseModel):
@@ -40,6 +48,7 @@ class User(BaseModel):
     email: str | None
     last_proactive_sent_at: str | None
     reading_help: str | None  # per pair. None: the pair's default; 'off'; or a ReadingHelpOption key
+    strictness: Strictness = DEFAULT_STRICTNESS  # per pair
     reminder_enabled: bool
     reminder_time: str
     timezone: str
@@ -54,6 +63,7 @@ class UserPair(BaseModel):
     target_lang: str
     proficiency: Proficiency
     reading_help: str | None
+    strictness: Strictness = DEFAULT_STRICTNESS
     added_at: str
 
 
@@ -77,6 +87,7 @@ class UserSettings(BaseModel):
     timezone: str
     reading_help: str | None
     proficiency: Proficiency  # of the pair they're on
+    strictness: Strictness = DEFAULT_STRICTNESS  # of the pair they're on
 
     @field_validator("display_name")
     @classmethod
@@ -191,6 +202,28 @@ class Correction(BaseModel):
     kind: CorrectionKind
     corrected: str = ""
     explanation: str = ""
+
+
+class LearnerMistake(BaseModel):
+    """A kind of mistake a learner makes in one language pair, shared by all its conversations: `label`
+    names the pattern (in English), `wrong`/`right` are the latest example of it. `fsrs_card_json` and
+    `due_at` schedule working on it again, like a skill item."""
+
+    id: int
+    user_id: int
+    native_lang: str
+    target_lang: str
+    label: str
+    category: str
+    wrong: str
+    right: str
+    stage: MistakeStage
+    times_wrong: int
+    times_right: int
+    fsrs_card_json: str
+    due_at: str
+    first_seen_at: str
+    last_seen_at: str
 
 
 class MessagePhoto(BaseModel):

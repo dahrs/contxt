@@ -64,6 +64,22 @@
     </fieldset>
 
     <fieldset>
+      <legend>Corrections in {{ languages }}</legend>
+      <p class="hint">What counts as a mistake - for the notes under your messages, and for the mistakes your conversation partners help you practise.</p>
+      <div class="choice-list">
+        {% for key, level in strictness_levels.items() %}
+        <label class="choice">
+          <input type="radio" name="strictness" value="{{ key }}"{% if form.strictness == key %} checked{% endif %}>
+          <span class="choice-body">
+            <span class="choice-title">{{ level.label }}{% if loop.first %} <span class="badge">default</span>{% endif %}</span>
+            <span class="hint">{{ level.description }}</span>
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <fieldset>
       <legend>Reading help for {{ languages }}</legend>
       {% if reading_options is none %}
       <p class="setting-info">Working out which kinds of reading help suit {{ languages }} - reload this page in a minute.</p>

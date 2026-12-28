@@ -5,8 +5,9 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
+from app.conversation.mistakes import MistakeFocus
 from app.conversation.session_plan import LearnerState
-from app.db.models import Correction, EngagementTopic, Message, Milestone, Persona, SkillItem, User
+from app.db.models import Correction, EngagementTopic, LearnerMistake, Message, Milestone, Persona, SkillItem, User
 from app.languages import language_name
 
 OPENING_KICKOFF = "(Send them your first message to start the conversation - in character, short, like a real text.)"
@@ -45,6 +46,36 @@ def _persona_moment(persona: Persona) -> str:
 
 def _item_lines(items: list[SkillItem]) -> str:
     return "\n".join(f"- {item.target_form}  ({item.notes})" for item in items)
+
+
+def _mistake_lines(mistakes: list[LearnerMistake]) -> str:
+    return "\n".join(f"- {m.wrong!r} instead of {m.right!r}  ({m.label})" for m in mistakes)
+
+
+def _mistake_focus(persona: Persona, user: User, focus: MistakeFocus) -> str:
+    """What the persona's reply does about the learner's mistake - the didactic heart of a turn."""
+    mistake = focus.mistake
+    what = f"{mistake.wrong!r} where a native would write {mistake.right!r} ({mistake.label})"
+    if focus.when == "now":
+        seen = f"Their message has a mistake worth working on right now: they wrote {what}."
+    elif focus.when == "recent":
+        seen = f"A few messages ago they wrote {what}, and haven't got it right since - keep at it."
+    else:
+        seen = f"They keep getting this wrong: {what}. This is a good moment to practise it again."
+    if persona.is_beginner_teacher:
+        native = language_name(user.native_lang)
+        how = (
+            f"Point it out briefly, in {native} if they need it, show the right form, then ask them something whose "
+            "natural answer needs it, so they use it themselves straight away."
+        )
+    else:
+        how = (
+            "Without ever pointing it out, build your reply around it while keeping the conversation natural: use "
+            "the right form yourself - more than once if it flows, also about other people or things - and end with "
+            "a question whose natural answer needs that same form, so they get to use it. If they still don't, "
+            "you'll be told again: keep at it, from another angle."
+        )
+    return f"{seen} {how}"
 
 
 def _inline_items(items: list[SkillItem], *, with_notes: bool) -> str:
@@ -92,10 +123,11 @@ def _language_fragment(persona: Persona, user: User, level: str) -> str:
         f"They're around CEFR {level}, so keep every message within their reach: short sentences, everyday words, "
         "a script they can read at that level (e.g. mostly kana in Japanese at A1-A2), one or two ideas at a time. "
         f"If they don't understand, put it another way, more simply, in {target}, try a different example, or let "
-        "context carry it. Don't correct their mistakes or comment on them: a separate note in the app shows them "
-        "a corrected version of their message when it's needed. When you're told what that note said, you can "
-        "naturally reuse the corrected phrasing in your reply, or ask something that gives them a reason to use "
-        "it themselves."
+        "context carry it. Never correct their mistakes or comment on them: a separate note in the app shows them "
+        "a corrected version of their message when it's needed. What you do instead is what a friend does without "
+        "thinking about it: when you're told about a mistake of theirs, use the right form yourself in your reply "
+        "and ask something whose natural answer needs it, so they get to say it again - and again later, until "
+        "it sticks."
     )
 
 
@@ -105,7 +137,9 @@ def _ground_rules_fragment(persona: Persona) -> str:
         "good at explaining, not a formal teacher running a class."
         if persona.is_beginner_teacher
         else "You're a real person texting with someone you met online, not a tutor: never call this a lesson, "
-        "never quiz them, and never announce what you're practicing."
+        "never quiz them like a teacher (asking them to translate, conjugate, repeat or fix something), and never "
+        "announce what you're practicing. Ordinary questions about their life are always fine, even ones chosen "
+        "so the answer needs a particular word or form."
     )
     return (
         "## Ground rules\n"
@@ -186,6 +220,12 @@ def _focus_fragment(context: PromptContext) -> str:
         )
     elif context.learner.curriculum_complete:
         lines.append("There's nothing new to teach them at this level - just talk naturally and richly at their level.")
+    habitual = context.learner.habitual_mistakes
+    if habitual:
+        lines.append(
+            "Mistakes they keep making - you'll be told, message by message, when to work on one; never point them "
+            f"out:\n{_mistake_lines(habitual)}"
+        )
     chronic = context.learner.chronic_issue_items
     if chronic:
         lines.append(
@@ -267,6 +307,7 @@ def build_turn_reminder(
     to_practice: list[SkillItem],
     time_since_last_message: timedelta | None,
     correction: Correction | None = None,
+    mistake_focus: MistakeFocus | None = None,
     offer_photo: bool = False,
     photo_requested: bool = False,
 ) -> str:
@@ -275,7 +316,8 @@ def build_turn_reminder(
     rule, the current subject (which the learner may have just changed), and the conversation's target
     items - `to_show` (not used by the persona yet; may have been added after the system prompt, so
     their notes come along) and `to_practice` (shown, but the learner hasn't used them yet). With
-    `offer_photo`, the persona may send a photo with its reply (`photo_requested`: the learner asked for one)."""
+    `offer_photo`, the persona may send a photo with its reply (`photo_requested`: the learner asked for one).
+    `mistake_focus`: the learner's mistake the reply works on (app/conversation/mistakes.py)."""
     native = language_name(user.native_lang)
     target = language_name(user.target_lang)
     gap = (
@@ -301,7 +343,9 @@ def build_turn_reminder(
         else f" Talking about: {topic} - if they take it somewhere else, follow them."
     )
     note = ""
-    if correction is not None and correction.kind in ("fix", "better"):
+    if mistake_focus is not None:
+        note = f" {_mistake_focus(persona, user, mistake_focus)}"
+    elif correction is not None and correction.kind in ("fix", "better"):
         note = (
             f" Under their message the app showed them a note: {correction.corrected!r} ({correction.explanation}). "
             "Don't mention it or correct them yourself; if it fits, reuse that phrasing in your reply, or ask "

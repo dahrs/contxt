@@ -251,6 +251,49 @@ _MIGRATIONS: list[str] = [
     PRAGMA user_version = 11;
     COMMIT;
     """,
+    """
+    BEGIN;
+    -- Learners' recurring mistakes, worked on by the personas, and how picky the corrector is per pair.
+    ALTER TABLE user_pairs ADD COLUMN strictness TEXT NOT NULL DEFAULT 'relaxed'
+        CHECK (strictness IN ('relaxed', 'standard', 'strict'));
+    -- A kind of mistake a learner makes in one language pair (app/conversation/mistakes.py), shared by all
+    -- its conversations and personas. fsrs_card_json/due_at schedule working on it again, like a skill item.
+    CREATE TABLE IF NOT EXISTS learner_mistakes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        native_lang TEXT NOT NULL,
+        target_lang TEXT NOT NULL,
+        label TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT '',
+        wrong TEXT NOT NULL DEFAULT '',
+        "right" TEXT NOT NULL DEFAULT '',
+        stage TEXT NOT NULL DEFAULT 'short' CHECK (stage IN ('short', 'long', 'learned')),
+        times_wrong INTEGER NOT NULL DEFAULT 0,
+        times_right INTEGER NOT NULL DEFAULT 0,
+        fsrs_card_json TEXT NOT NULL,
+        due_at TEXT NOT NULL,
+        first_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        last_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_learner_mistakes_pair ON learner_mistakes (user_id, native_lang, target_lang, stage);
+
+    -- A learner message that got one of their mistakes wrong again, or right.
+    CREATE TABLE IF NOT EXISTS learner_mistake_events (
+        message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        mistake_id INTEGER NOT NULL REFERENCES learner_mistakes(id) ON DELETE CASCADE,
+        outcome TEXT NOT NULL CHECK (outcome IN ('wrong', 'right')),
+        PRIMARY KEY (message_id, mistake_id)
+    );
+
+    -- The persona was asked to work on this mistake in its reply to this learner message.
+    CREATE TABLE IF NOT EXISTS learner_mistake_prompts (
+        message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        mistake_id INTEGER NOT NULL REFERENCES learner_mistakes(id) ON DELETE CASCADE,
+        PRIMARY KEY (message_id, mistake_id)
+    );
+    PRAGMA user_version = 12;
+    COMMIT;
+    """,
 ]
 
 SCHEMA_VERSION = len(_MIGRATIONS)
